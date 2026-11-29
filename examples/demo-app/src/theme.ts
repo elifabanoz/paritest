@@ -18,3 +18,11 @@ export const spacing = {
   lg: 24,
   xl: 32,
 } as const;
+
+// Layout breakpoints in density-independent pixels (CSS px on web).
+export const breakpoints = {
+  // Small phones (iPhone SE / mini class): plan cards switch to a two-line layout.
+  compact: 400,
+  // Tablets and desktop browsers.
+  wide: 768,
+} as const;

@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { Pressable, type StyleProp, StyleSheet, Text, type ViewStyle } from 'react-native';
 
 import { colors, spacing } from '../theme';
 
@@ -8,6 +8,7 @@ type ButtonProps = {
   onPress: () => void;
   variant?: 'primary' | 'secondary';
   accessibilityLabel?: string;
+  style?: StyleProp<ViewStyle>;
 };
 
 export function Button({
@@ -16,6 +17,7 @@ export function Button({
   onPress,
   variant = 'primary',
   accessibilityLabel,
+  style,
 }: ButtonProps) {
   const isPrimary = variant === 'primary';
   return (
@@ -28,6 +30,7 @@ export function Button({
         styles.base,
         isPrimary ? styles.primary : styles.secondary,
         pressed && styles.pressed,
+        style,
       ]}
     >
       <Text style={[styles.label, isPrimary ? styles.primaryLabel : styles.secondaryLabel]}>

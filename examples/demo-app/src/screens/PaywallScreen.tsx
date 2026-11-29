@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { Button } from '../components/Button';
-import { PLANS, type Plan } from '../plans';
-import { colors, spacing } from '../theme';
+import { usePointerKind } from '../device';
+import { formatTrialEnd } from '../format';
+import { PLANS, type Plan, TRIAL_OFFER } from '../plans';
+import { breakpoints, colors, spacing } from '../theme';
 
 type PaywallScreenProps = {
   onClose: () => void;
@@ -13,6 +15,11 @@ type PaywallScreenProps = {
 export function PaywallScreen({ onClose, onPurchased }: PaywallScreenProps) {
   const [pendingPlan, setPendingPlan] = useState<Plan | null>(null);
   const [restoreMessage, setRestoreMessage] = useState<string | null>(null);
+  const pointer = usePointerKind();
+  const { width } = useWindowDimensions();
+  // Deliberate bug (README, "Deliberate bugs"): the compact breakpoint was
+  // meant for small phones but 400 also catches a 393 px wide iPhone 15.
+  const isCompact = width < breakpoints.compact;
 
   return (
     <View testID="paywall" style={styles.container}>
@@ -29,6 +36,10 @@ export function PaywallScreen({ onClose, onPurchased }: PaywallScreenProps) {
         </Pressable>
       </View>
 
+      <Text testID="plan-hint" style={styles.muted}>
+        {pointer === 'fine' ? 'Click a plan to continue' : 'Tap a plan to continue'}
+      </Text>
+
       {PLANS.map((plan) => (
         <Pressable
           key={plan.id}
@@ -39,9 +50,21 @@ export function PaywallScreen({ onClose, onPurchased }: PaywallScreenProps) {
           style={({ pressed }) => [styles.plan, pressed && styles.pressed]}
         >
           <Text style={styles.planTitle}>{plan.title}</Text>
-          <Text testID={`plan-${plan.id}-price`} style={styles.planPrice}>
-            {plan.price}
-          </Text>
+          {/* Compact cards keep to two lines: the badge takes the price's place. */}
+          {isCompact && plan.badge !== undefined ? (
+            <Text testID={`plan-${plan.id}-badge`} style={styles.planBadge}>
+              {plan.badge}
+            </Text>
+          ) : (
+            <Text testID={`plan-${plan.id}-price`} style={styles.planPrice}>
+              {plan.price}
+            </Text>
+          )}
+          {!isCompact && plan.badge !== undefined && (
+            <Text testID={`plan-${plan.id}-badge`} style={styles.planBadge}>
+              {plan.badge}
+            </Text>
+          )}
           {plan.trial !== undefined && (
             <Text testID={`plan-${plan.id}-trial`} style={styles.planTrial}>
               {plan.trial}
@@ -50,10 +73,15 @@ export function PaywallScreen({ onClose, onPurchased }: PaywallScreenProps) {
         </Pressable>
       ))}
 
+      <Text testID="trial-end" style={styles.muted}>
+        {formatTrialEnd(TRIAL_OFFER.trial_ends_at)}
+      </Text>
+
       <Button
         testID="restore-purchases"
         label="Restore purchases"
         variant="secondary"
+        style={styles.restore}
         onPress={() => setRestoreMessage('No previous purchases found')}
       />
       {restoreMessage !== null && (
@@ -149,9 +177,20 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: colors.success,
   },
+  planBadge: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.premium,
+  },
   muted: {
     color: colors.muted,
     fontSize: 14,
+  },
+  // Deliberate bug (README, "Deliberate bugs"): a fixed width taken from the
+  // desktop mock. Phones narrower than 464 px (440 + padding) cut the button off.
+  restore: {
+    alignSelf: 'flex-start',
+    minWidth: 440,
   },
   overlay: {
     ...StyleSheet.absoluteFill,
