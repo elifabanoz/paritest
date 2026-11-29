@@ -12,12 +12,13 @@ import { loadSpec } from '../spec/store.js';
 import { ToolError } from '../tools/result.js';
 import { runDirFor } from '../tools/run.js';
 
-export type ReplayKind = 'web' | 'android';
+export type ReplayKind = 'web' | 'android' | 'ios';
 
 export function replayKind(platform: string): ReplayKind {
   const base = basePlatform(platform);
   if (base === 'web') return 'web';
   if (base === 'android') return 'android';
+  if (base === 'ios') return 'ios';
   throw new ToolError(`no replay format for platform "${platform}" yet`);
 }
 
@@ -120,9 +121,9 @@ export function exportReplay(ctx: Context, input: ExportInput) {
     content = compilePlaywright(spec, { baseUrl, tracedTargets: tracedTargets(trace, input.specId), source });
     extra.push({ file: 'playwright.config.ts', content: playwrightConfig() });
   } else {
-    if (!input.appId) throw new ToolError('appId (the Android package) is required for android replays');
+    if (!input.appId) throw new ToolError(`appId (the ${kind === 'ios' ? 'iOS bundle id' : 'Android package'}) is required for ${kind} replays`);
     file = `${input.specId}.yaml`;
-    content = compileMaestro(spec, { appId: input.appId, source });
+    content = compileMaestro(spec, { appId: input.appId, platform: kind, source });
   }
 
   const written: string[] = [];

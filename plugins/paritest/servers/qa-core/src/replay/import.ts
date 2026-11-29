@@ -169,7 +169,8 @@ export function importMaestro(ctx: Context, input: { runId: string; specId: stri
   const steps: ImportedTarget['steps'] = [];
   let failedStep: string | null = null;
   for (const step of spec.steps) {
-    if (step.platform_overrides?.android?.skip) {
+    const base = input.platform.split(':')[0] as 'android' | 'ios';
+    if (step.platform_overrides?.[base]?.skip) {
       recordStep(ctx, { ...key, stepId: step.id, status: 'skipped', action: 'replay', evidenceIds: [] });
       steps.push({ stepId: step.id, status: 'skipped' });
       continue;

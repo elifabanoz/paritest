@@ -1,4 +1,5 @@
-// Compiles a paritest spec into a Maestro flow for Android (and later iOS) replays.
+// Compiles a paritest spec into a Maestro flow for Android and iOS replays (React Native testID is
+// the Android resource-id and the iOS accessibilityIdentifier, which Maestro's `id` selector matches).
 // Maestro has no per-step results and cannot report observed values, so every step ends with a
 // screenshot named after the step: run_import reads which screenshots exist to tell how far the
 // replay got, and attaches them as evidence. Observed values are not replayed on mobile.
@@ -64,6 +65,8 @@ function stepCommands(step: Step, clearState: boolean): unknown[] {
 
 export interface MaestroOptions {
   appId: string;
+  /** Which platform_overrides apply: android or ios. */
+  platform?: 'android' | 'ios';
   source?: { runId?: string; hash?: string };
 }
 
@@ -73,7 +76,7 @@ export function compileMaestro(spec: Spec, options: MaestroOptions): string {
   const startsWithLaunch = (spec.steps[0]?.action ?? '') === 'launch';
   if (!startsWithLaunch) commands.push({ launchApp: { clearState } });
   for (const step of spec.steps) {
-    const override = step.platform_overrides?.android;
+    const override = step.platform_overrides?.[options.platform ?? 'android'];
     if (override?.skip) continue;
     const effective: Step = { ...step, ...(override?.target ? { target: override.target } : {}) };
     const body = [...stepCommands(effective, clearState), ...(step.expect ?? []).flatMap(expectationCommands), { takeScreenshot: `paritest-after-${step.id}` }];

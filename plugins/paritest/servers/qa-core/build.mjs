@@ -5,8 +5,9 @@ import path from 'node:path';
 import { build } from 'esbuild';
 
 const result = await build({
-  entryPoints: ['src/index.ts'],
-  outfile: 'dist/index.js',
+  // index.js: the MCP server. cli.js: validate specs and export replays in CI, without MCP or a database.
+  entryPoints: { index: 'src/index.ts', cli: 'src/cli.ts' },
+  outdir: 'dist',
   bundle: true,
   platform: 'node',
   format: 'esm',
@@ -39,6 +40,6 @@ const sections = [...packageDirs].sort().map((dir) => {
 if (!existsSync('dist')) throw new Error('dist/ missing after build');
 writeFileSync(
   'dist/THIRD_PARTY_LICENSES.txt',
-  `Third-party software bundled into dist/index.js\n${'='.repeat(72)}\n\n${sections.join('\n')}`,
+  `Third-party software bundled into dist/index.js and dist/cli.js\n${'='.repeat(72)}\n\n${sections.join('\n')}`,
 );
 console.log(`  dist/THIRD_PARTY_LICENSES.txt  ${packageDirs.size} packages`);

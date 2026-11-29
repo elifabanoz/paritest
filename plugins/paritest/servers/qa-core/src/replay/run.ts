@@ -158,6 +158,7 @@ export async function runReplay(ctx: Context, input: ReplayInput, deps: ReplayDe
   }
 
   try {
+    if (kind === 'ios') throw new ToolError('iOS replays run on CI (macOS); bring their results in with run_import');
     const attemptFn = kind === 'web' ? webAttempt : androidAttempt;
     const first = await attemptFn(ctx, deps, input, targets.map((t) => t.specId), 1);
     const results = new Map<string, ReplayTargetResult>(first.map((r) => [r.specId, { ...r, attempts: 1, flaky: false }]));
