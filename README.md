@@ -61,7 +61,7 @@ Replays also run in CI without Claude: see [`ci/github/`](ci/github) for a copy-
 |---|---|---|---|
 | Web: `web:desktop-chrome`, `web:iphone-webkit`, `web:pixel-chrome` | ✅ | ✅ Playwright | none; browsers download on first use |
 | Android: emulator or USB device | ✅ through mobile-mcp | ✅ Maestro | Android SDK, a running emulator or device, your app installed |
-| iOS | — | ✅ Maestro on a macOS CI runner, imported with `run_import` | [`paritest-ios.yml`](.github/workflows/paritest-ios.yml) |
+| iOS | — | ✅ Maestro on a macOS CI runner, imported with `run_import` | [`paritest-ios.yml`](.github/workflows/paritest-ios.yml) (runs on this repo's demo) |
 
 ## How it is different
 
@@ -136,7 +136,7 @@ Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 On the first run paritest installs its pinned browser driver (`@playwright/mcp`) into the plugin's data folder, and **downloads the browsers a profile needs** (Playwright Chromium for `web:pixel-chrome`, WebKit for `web:iphone-webkit`, ~60-150 MB each) into the shared Playwright cache. Later runs reuse them. Run `/paritest:doctor` to see what is installed.
 
-**Honest note on the iPhone profile:** it is WebKit with an iPhone viewport, user agent and touch input. That catches most Safari engine bugs and small-screen layout bugs, but it is not real iOS Safari. Real iOS simulators are on the roadmap.
+**Honest note on the iPhone profile:** it is WebKit with an iPhone viewport, user agent and touch input. That catches most Safari engine bugs and small-screen layout bugs, but it is not iOS. The demo shows both sides: on the real iOS simulator in CI, the trial date reads "Invalid Date" too (React Native's Hermes engine rejects the same timestamp) and the Restore button is cut off too, but the yearly price is shown, because that simulator (iPhone Air) is wider than the 400 pt breakpoint while the emulated iPhone 15 is not. Run both when it matters.
 
 Navigation is limited to the plugin's allowed hosts (default `localhost`, `127.0.0.1`; set `allowed_hosts` in the plugin options). paritest never uses real payment methods.
 
@@ -145,7 +145,7 @@ Navigation is limited to the plugin's allowed hosts (default `localhost`, `127.0
 - **v0.1** ✅ web profiles in parallel, evidence-based oracle, parity diff, HTML parity report, demo app
 - **v0.2** Android through mobile-mcp (implemented; on-device verification of the demo in progress)
 - **v0.3** ✅ LLM-free replays (Playwright, Maestro), regress mode, flake classification, triage findings, CI templates
-- **v0.4** iOS replays on a macOS CI runner imported into the same parity report (in progress)
+- **v0.4** ✅ iOS replays on a macOS CI runner (demo built for the simulator, Maestro), imported into the same parity report
 - **Next**: Appium / cloud device adapters, iOS agent runs on CI, more report formats (JUnit)
 
 ## Contributing
