@@ -1,0 +1,14 @@
+{
+  "name": "paritest",
+  "description": "paritest: multi-agent, cross-platform QA for Claude Code",
+  "owner": { "name": "Ayşenur Elif Abanoz", "url": "https://elifabanoz.com" },
+  "plugins": [
+    {
+      "name": "paritest",
+      "source": "./plugins/paritest",
+      "description": "Multi-agent QA across web, Android and iOS with cross-platform parity diffing",
+      "category": "testing",
+      "tags": ["qa", "testing", "mobile", "playwright", "multi-agent"]
+    }
+  ]
+}

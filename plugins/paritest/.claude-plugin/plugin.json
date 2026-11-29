@@ -1,0 +1,41 @@
+{
+  "name": "paritest",
+  "displayName": "Paritest",
+  "version": "0.1.0",
+  "description": "Multi-agent QA across web, Android and iOS with cross-platform parity diffing",
+  "author": { "name": "Ayşenur Elif Abanoz", "url": "https://elifabanoz.com" },
+  "homepage": "https://github.com/elifabanoz/paritest",
+  "repository": "https://github.com/elifabanoz/paritest",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "keywords": ["qa", "testing", "mobile", "playwright", "maestro", "multi-agent"],
+  "userConfig": {
+    "web_base_url": {
+      "type": "string",
+      "title": "Web base URL",
+      "description": "Address of the web app under test, e.g. http://localhost:8081"
+    },
+    "allowed_hosts": {
+      "type": "string",
+      "multiple": true,
+      "title": "Allowed hosts",
+      "description": "Hosts agents may navigate to. Navigation to any other host is blocked.",
+      "default": ["localhost", "127.0.0.1"]
+    },
+    "android_package": {
+      "type": "string",
+      "title": "Android package",
+      "description": "Android application id, e.g. com.example.app"
+    },
+    "ios_bundle_id": {
+      "type": "string",
+      "title": "iOS bundle id",
+      "description": "iOS bundle identifier, e.g. com.example.app"
+    },
+    "browserstack_key": {
+      "type": "string",
+      "title": "BrowserStack access key",
+      "description": "Optional, for cloud devices",
+      "sensitive": true
+    }
+  }
+}
