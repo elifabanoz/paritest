@@ -213,7 +213,7 @@ runner ajanı ──driver_call(leaseId, tool, args)──▶ qa-core
 
 | Tablo | Alanlar (özet) |
 |---|---|
-| `specs` | id, title, version, hash, yaml, tags, updated_at |
+| `specs` | id, title, version, hash (kanonik JSON'un sha256'sı; biçim ve anahtar sırası değişse de aynı kalır), yaml, platforms, tags, updated_at |
 | `runs` | id, created_at, mode (`agentic` / `replay` / `explore`), status (`created` / `running` / `finished` / `error`), spec_ids, platforms, finished_at |
 | `leases` | id, device_id, platform, run_id, acquired_at, expires_at, released_at. **Mutex DB seviyesinde:** `released_at IS NULL` olan satırlarda `device_id` üzerinde kısmi unique index |
 | `targets` | run_id, spec_id, platform, device_id, status (`queued` / `running` / `completed` / `blocked` / `error`) |
@@ -233,7 +233,7 @@ runner ajanı ──driver_call(leaseId, tool, args)──▶ qa-core
 - `spec_save(yaml)`: önce doğrular, sonra versiyonlar.
 
 **Run ve cihaz**
-- `run_create(specIds, platforms, mode)` → `runId`
+- `run_create(specIds, platforms, mode = agentic)` → `{ runId, runDir, targets[], skipped[] }`: spec'in desteklediği her (spec × platform) için `queued` bir target açar. Spec'te çıplak `web` yazıyorsa `web:*` profillerini kapsar. Desteklenmeyen kombinasyonlar `skipped` içinde döner, hiç target yoksa ya da bilinmeyen bir spec id'si varsa hata verir. `runId` zamana göre sıralanır: `run_YYYYMMDD-HHMMSS_xxxxxx`.
 - `device_list(platform?)`: adb cihaz ve emülatörleri, Playwright tarayıcıları, (macOS'ta) simctl listesi.
 - `device_lease(runId, platform, deviceId?, ttlSec)` / `device_release(leaseId)`: **mutex.** Aynı emülatörü iki ajan aynı anda süremez. Kiralama, o lease'e özel sürücü alt sürecini de başlatır (§5.0).
 - `driver_tools(leaseId)`, `driver_call(leaseId, tool, args, { specId, stepId })`: sürücü gateway'i.
@@ -393,6 +393,8 @@ You are the Android runner for paritest. Input: runId, specId, leaseId.
 ```
 
 Runner'lar yalnızca qa-core tool'larını gördüğü için `tools:` listesi kısa ve sabit kalır, joker karakter gerekmez.
+
+> **Doğrulanmadı:** Bir plugin ajanının `skills:` listesinde aynı plugin'in skill'ine düz adla mı (`platform-quirks`) yoksa namespace'li adla mı (`paritest:platform-quirks`) başvurulacağı dokümante edilmemiştir; bulunamayan skill sessizce atlanıp debug log'a yazılır. M1'de debug log ile denenip buraya işlenecek. O zamana kadar ajan dosyalarında `skills:` alanı kullanılmıyor.
 
 ---
 
