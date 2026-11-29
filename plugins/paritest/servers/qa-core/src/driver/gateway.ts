@@ -235,10 +235,12 @@ export class DriverGateway {
     });
 
     if (evidenceIds.length === 0) return result;
-    return {
-      ...result,
-      content: [...(result.content ?? []), { type: 'text', text: `[paritest] attached as evidence: ${evidenceIds.join(', ')}` }],
-    };
+    // Runners never judge visuals, so a stored screenshot is not sent back into their context
+    // (images are the most expensive tokens). The oracle reads it from evidence instead.
+    const content = (result.content ?? []).map((item) =>
+      item.type === 'image' ? { type: 'text' as const, text: '[paritest] screenshot stored as evidence (not shown to runners)' } : item,
+    );
+    return { ...result, content: [...content, { type: 'text', text: `[paritest] attached as evidence: ${evidenceIds.join(', ')}` }] };
   }
 
   private trace(l: LeaseInfo, entry: Record<string, unknown>): void {
