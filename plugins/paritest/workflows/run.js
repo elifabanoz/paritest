@@ -7,7 +7,8 @@ export const meta = {
     { title: 'Execute', detail: 'one web runner per target, in parallel' },
     { title: 'Verify', detail: 'an independent oracle judges each target from evidence only' },
     { title: 'Parity', detail: 'compare platforms per spec, separate real defects from expected differences' },
-    { title: 'Report', detail: 'release leases, finish the run, render md and html reports' },
+    { title: 'Triage', detail: 'classify failed verdicts, blocked targets and real diffs; record findings' },
+    { title: 'Report', detail: 'export LLM-free replays, release leases, finish the run, render md and html reports' },
   ],
 }
 
@@ -170,11 +171,35 @@ if (paritySpecs.length && !executeError) {
   parity.push(...results.filter(Boolean))
 }
 
-// 5) REPORT: always runs, also after failures, so no browser is left behind.
+// 5) TRIAGE: one agent per spec that has a failed or inconclusive verdict, a blocked target or a real diff.
+const triage = []
+const needsTriage = new Map()
+for (const r of runners) {
+  const bad = (r.verdicts ?? []).filter((v) => v.verdict !== 'pass').map((v) => ({ kind: 'verdict', platform: r.platform, ...v }))
+  if (r.status !== 'completed') bad.push({ kind: 'target', platform: r.platform, status: r.status, blockers: r.blockers ?? [] })
+  if (bad.length) needsTriage.set(r.specId, [...(needsTriage.get(r.specId) ?? []), ...bad])
+}
+for (const p of parity) {
+  if (p.realDiffs?.length) needsTriage.set(p.specId, [...(needsTriage.get(p.specId) ?? []), ...p.realDiffs.map((d) => ({ kind: 'diff', ...d }))])
+}
+if (needsTriage.size && !executeError) {
+  phase('Triage')
+  const results = await pipeline([...needsTriage.entries()], ([specId, items]) =>
+    agent(
+      `runId=${setup.runId} specId=${specId}. Triage these items and record one finding per distinct problem: ${JSON.stringify(items)}`,
+      { agentType: A('triage'), label: `triage ${specId}`, phase: 'Triage', schema: { type: 'object', required: ['findings'], properties: { findings: { type: 'array' } } } },
+    ).then((r) => ({ specId, findings: r?.findings ?? [] })),
+  )
+  triage.push(...results.filter(Boolean))
+}
+
+// 6) REPORT: always runs, also after failures, so no browser is left behind.
 phase('Report')
 const report = await agent(
   `Finish task. runId=${setup.runId}. Lease ids to release: ${JSON.stringify([...new Set(setup.leases.map((l) => l.leaseId))])}. ` +
-    'Release them, finish the run, render the md report and then the html report. Return { reportPath (the html report), summary } or { error }.',
+    `Export LLM-free replays for these completed targets: ${JSON.stringify(runners.filter((r) => r.status === 'completed').map((r) => ({ specId: r.specId, platform: r.platform })))} ` +
+    `(baseUrl ${JSON.stringify(baseUrl)}, android appId ${JSON.stringify(androidApp)}). Then release the leases, finish the run, render the md report and then the html report. ` +
+    'Return { reportPath (the html report), summary } or { error }.',
   { agentType: A('coordinator'), label: 'report', phase: 'Report', schema: reportSchema },
 )
 if (report?.reportPath) log(`report: ${report.reportPath}`)
@@ -184,5 +209,6 @@ return {
   summary: report?.summary ?? [],
   runners,
   parity,
+  triage,
   error: executeError ?? report?.error ?? null,
 }

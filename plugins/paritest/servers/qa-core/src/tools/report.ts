@@ -62,6 +62,16 @@ export function renderMarkdown(ctx: Context, runId: string): { markdown: string;
   }
   out.push('');
 
+  const findings = repos.findings.forRun(runId);
+  if (findings.length) {
+    out.push('## Findings', '');
+    for (const fd of findings) {
+      out.push(`- **${fd.severity}** · ${fd.category.replace('_', ' ')} · ${fd.title} (\`${fd.id}\`)`);
+      out.push('', '  <details><summary>report</summary>', '', ...fd.bodyMd.split('\n').map((l) => `  ${l}`), '', '  </details>', '');
+    }
+    out.push('');
+  }
+
   for (const specId of run.specIds) {
     const spec = specs.get(specId)!;
     out.push(`## ${cell(spec.title)} (\`${spec.id}\` v${spec.version})`, '');

@@ -1,0 +1,66 @@
+id: restore-purchases
+title: Restore purchases reports the result
+description: >-
+  Logs in, opens the paywall and taps "Restore purchases". The demo's store lookup
+  takes between 0.3 and 2.5 seconds, but this spec only waits 1.5 seconds for the
+  result: a deliberately flaky step that passes on some runs and fails on others.
+version: 1
+platforms: [web, android]
+tags: [paywall, flaky-demo]
+
+preconditions:
+  fresh_install: true
+  user: { kind: existing, email: "qa@example.com" }
+
+steps:
+  - id: open-app
+    intent: "Open the demo app on the login screen"
+    action: launch
+    value: "{{web.baseUrl}}"
+    expect:
+      - visible: { testId: "login-email" }
+        timeout_ms: 15000
+
+  - id: enter-email
+    intent: "Type the demo email address"
+    action: type
+    value: "qa@example.com"
+    target: { testId: "login-email" }
+
+  - id: enter-password
+    intent: "Type the demo password"
+    action: type
+    # Public demo credential, documented in examples/demo-app/README.md.
+    value: "paritest123"
+    target: { testId: "login-password" }
+
+  - id: submit
+    intent: "Tap the 'Log in' button"
+    action: tap
+    target: { testId: "login-submit" }
+    expect:
+      - visible: { testId: "home-screen" }
+        timeout_ms: 10000
+
+  - id: open-paywall
+    intent: "Tap 'Go Premium'"
+    action: tap
+    target: { testId: "upgrade-button" }
+    expect:
+      - visible: { testId: "paywall" }
+        timeout_ms: 10000
+
+  - id: restore
+    intent: "Tap 'Restore purchases' and read the result"
+    action: tap
+    target: { testId: "restore-purchases" }
+    expect:
+      - text:
+          target: { testId: "restore-result" }
+          match: { equals: "No previous purchases found" }
+        timeout_ms: 1500
+
+assertions:
+  - id: restore-reports
+    check: "After tapping Restore purchases the app tells the user whether previous purchases were found"
+    evidence_from: [restore]

@@ -115,6 +115,7 @@ export function renderHtml(ctx: Context, runId: string, options: HtmlOptions = {
   const targets = repos.runs.targets(runId);
   const diffs = repos.diffs.forRun(runId);
   const verdicts = repos.verdicts.forRun(runId);
+  const findings = repos.findings.forRun(runId);
   const order = (p: string) => run.platforms.indexOf(p);
 
   const counts = {
@@ -136,6 +137,19 @@ export function renderHtml(ctx: Context, runId: string, options: HtmlOptions = {
   parts.push(`<div class="tile ok"><b>${counts.pass}</b>passed assertion${counts.pass === 1 ? '' : 's'}</div>`);
   parts.push(`<div class="tile"><b>${run.platforms.length}</b>platform${run.platforms.length === 1 ? '' : 's'}: ${run.platforms.map(esc).join(', ')}</div>`);
   parts.push(`</div>`);
+
+  if (findings.length) {
+    const sev: Record<string, string> = { critical: 'bad', high: 'bad', medium: 'warn', low: 'muted' };
+    parts.push(`<h2>Findings</h2><ul class="findings">`);
+    for (const fd of findings) {
+      parts.push(
+        `<li class="${fd.category === 'product_bug' ? '' : 'exp'}"><span class="pill ${sev[fd.severity] ?? 'muted'}">${esc(fd.severity)}</span> ` +
+          `<span class="pill exp">${esc(fd.category.replace('_', ' '))}</span> <b>${esc(fd.title)}</b>` +
+          `<details><summary class="muted">report</summary><pre class="mono" style="white-space:pre-wrap">${esc(fd.bodyMd)}</pre></details></li>`,
+      );
+    }
+    parts.push(`</ul>`);
+  }
 
   for (const specId of run.specIds) {
     const spec: Spec = loadSpec(ctx, specId).spec;

@@ -151,3 +151,19 @@ describe('escInline', () => {
     expect(escInline('`trial_end` reads "<b>"')).toBe('<code>trial_end</code> reads &quot;&lt;b&gt;&quot;');
   });
 });
+
+describe('findings in reports', () => {
+  it('lists findings, most severe first, escaped', async () => {
+    const { renderReport } = await import('../src/tools/report.js');
+    const { readFileSync } = await import('node:fs');
+    record('web:desktop-chrome', {});
+    ctx.repos().findings.insert({ id: 'fd_000000000001', runId, category: 'flaky', severity: 'low', title: 'restore is flaky', bodyMd: 'fails 1 of 3', linkedVerdicts: [], linkedDiffs: [], createdAt: '2026-01-01' });
+    ctx.repos().findings.insert({ id: 'fd_000000000002', runId, category: 'product_bug', severity: 'high', title: '<b>Invalid Date</b> on iPhone', bodyMd: '**Observed** x', linkedVerdicts: [], linkedDiffs: [], createdAt: '2026-01-02' });
+    const html = readFileSync(renderReport(ctx, runId, 'html').path, 'utf8');
+    expect(html).toContain('<h2>Findings</h2>');
+    expect(html.indexOf('Invalid Date')).toBeLessThan(html.indexOf('restore is flaky'));
+    expect(html).toContain('&lt;b&gt;Invalid Date&lt;/b&gt;');
+    const md = readFileSync(renderReport(ctx, runId, 'md').path, 'utf8');
+    expect(md).toContain('- **high** · product bug · <b>Invalid Date</b> on iPhone (`fd_000000000002`)');
+  });
+});

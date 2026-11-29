@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const source = readFileSync(path.join(import.meta.dirname, '..', '..', '..', 'workflows', 'run.js'), 'utf8');
+const workflowSource = (name: string) => readFileSync(path.join(import.meta.dirname, '..', '..', '..', 'workflows', name), 'utf8');
+const source = workflowSource('run.js');
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (...a: string[]) => (...args: unknown[]) => Promise<unknown>;
 
 interface Call {
@@ -13,7 +14,7 @@ interface Call {
 
 type AgentImpl = (prompt: string, opts: Call['opts']) => Promise<unknown>;
 
-async function runWorkflow(args: unknown, impl: AgentImpl) {
+async function runWorkflow(args: unknown, impl: AgentImpl, script = source) {
   const calls: Call[] = [];
   const logs: string[] = [];
   const phases: string[] = [];
@@ -30,10 +31,18 @@ async function runWorkflow(args: unknown, impl: AgentImpl) {
     }
   };
   // Same constraints as the workflow runtime: no Date.now / Math.random.
-  const body = `const Date = { now() { throw new Error('Date.now is not allowed') } }; const Math = Object.assign(Object.create(globalThis.Math), { random() { throw new Error('Math.random is not allowed') } });\n${source.replace(/^export const meta/m, 'const meta')}`;
+  const body = `const Date = { now() { throw new Error('Date.now is not allowed') } }; const Math = Object.assign(Object.create(globalThis.Math), { random() { throw new Error('Math.random is not allowed') } });\n${script.replace(/^export const meta/m, 'const meta')}`;
   const parallel = async (thunks: (() => Promise<unknown>)[]) => Promise.all(thunks.map((t) => t().catch(() => null)));
-  const fn = new AsyncFunction('agent', 'phase', 'log', 'args', 'parallel', body);
-  const result = (await fn(agent, (p: string) => phases.push(p), (m: string) => logs.push(m), args, parallel)) as Record<string, unknown>;
+  const pipeline = async (items: unknown[], ...stages: ((v: unknown, item: unknown, i: number) => Promise<unknown>)[]) =>
+    Promise.all(items.map(async (item, i) => {
+      let v: unknown = item;
+      for (const st of stages) {
+        try { v = await st(v, item, i); } catch { return null; }
+      }
+      return v;
+    }));
+  const fn = new AsyncFunction('agent', 'phase', 'log', 'args', 'parallel', 'pipeline', body);
+  const result = (await fn(agent, (p: string) => phases.push(p), (m: string) => logs.push(m), args, parallel, pipeline)) as Record<string, unknown>;
   return { result, calls, logs, phases, maxInFlight };
 }
 
@@ -45,6 +54,7 @@ function happy(n: number, runner: (prompt: string) => Promise<unknown> = async (
     if (opts.label === 'report') return { reportPath: '/p/report.md', summary: ['login@web: completed'] };
     if (opts.agentType === 'paritest:oracle') return { verdicts: [{ assertionId: 'logged-in', verdict: 'pass', confidence: 0.9 }] };
     if (opts.agentType === 'paritest:parity-analyst') return { realDiffs: [{ diffId: 'df_1', key: 'trial_end', note: 'Invalid Date on WebKit' }], expectedDiffs: [] };
+    if (opts.agentType === 'paritest:triage') return { findings: [{ findingId: 'fd_1', category: 'product_bug', severity: 'high', title: 't' }] };
     await new Promise((r) => setTimeout(r, 10));
     return runner(prompt);
   };
@@ -53,12 +63,14 @@ function happy(n: number, runner: (prompt: string) => Promise<unknown> = async (
 describe('workflows/run.js', () => {
   it('sets up, runs one web runner per lease, then finishes and reports', async () => {
     const { result, calls, phases } = await runWorkflow({ specs: ['examples/specs/login.yaml'], platforms: ['web:desktop-chrome', 'web:iphone-webkit', 'web:pixel-chrome'], baseUrl: 'http://localhost:8081' }, happy(3));
-    expect(phases).toEqual(['Setup', 'Execute', 'Parity', 'Report']);
+    expect(phases).toEqual(['Setup', 'Execute', 'Parity', 'Triage', 'Report']);
     const types = calls.map((c) => c.opts.agentType);
     expect(types[0]).toBe('paritest:coordinator');
     expect(types.filter((t) => t === 'paritest:runners:web')).toHaveLength(3);
     expect(types.filter((t) => t === 'paritest:oracle')).toHaveLength(3);
-    expect(types.slice(-2)).toEqual(['paritest:parity-analyst', 'paritest:coordinator']);
+    expect(types.slice(-3)).toEqual(['paritest:parity-analyst', 'paritest:triage', 'paritest:coordinator']);
+    expect(calls.find((c) => c.opts.agentType === 'paritest:triage')!.prompt).toContain('"kind":"diff"');
+    expect(calls.at(-1)!.prompt).toContain('Export LLM-free replays for these completed targets');
     // The oracle gets ids only, never what the runner reported.
     const oracle = calls.find((c) => c.opts.agentType === 'paritest:oracle')!;
     expect(oracle.prompt).toMatch(/^runId=run_1 specId=login platform=web:[a-z-]+. Judge every assertion/);
@@ -162,5 +174,55 @@ describe('workflows/run.js with Android', () => {
       opts.label === 'setup' ? { error: 'stop here' } : {});
     expect(ok.result.error).toBe('stop here');
     expect((await runWorkflow({ specs: ['a'], platforms: ['ios'], baseUrl: 'x' }, never)).result.error).toMatch(/iOS is imported from CI/);
+  });
+});
+
+describe('workflows/regress.js', () => {
+  const regress = workflowSource('regress.js');
+  const replayResult = (targets: unknown[]) => ({ targets });
+
+  it('uses no LLM beyond the coordinator when every replay passes', async () => {
+    const impl: AgentImpl = async (prompt, opts) => {
+      if (opts.label === 'setup') return { runId: 'run_r', leases: [] };
+      if (opts.label === 'report') return { reportPath: '/p/report.html', summary: [] };
+      if (opts.label?.startsWith('replay ')) return replayResult([{ specId: 'login', outcome: 'passed', flaky: false, attempts: 1 }]);
+      throw new Error(`unexpected agent ${opts.agentType}`);
+    };
+    const { calls, phases, result } = await runWorkflow({ specs: ['login'], platforms: ['web:desktop-chrome', 'web:iphone-webkit'], baseUrl: 'http://localhost:8099' }, impl, regress);
+    expect(phases).toEqual(['Setup', 'Replay', 'Report']);
+    expect(new Set(calls.map((c) => c.opts.agentType))).toEqual(new Set(['paritest:coordinator']));
+    expect(calls.find((c) => c.opts.label === 'replay web:iphone-webkit')!.prompt).toContain('replay_run with { runId: "run_r", platform: "web:iphone-webkit", baseUrl: "http://localhost:8099" }');
+    expect(result.llmAgents).toEqual({ triage: 0 });
+  });
+
+  it('triages only failed and flaky targets, one agent per spec, and passes the Android device', async () => {
+    const impl: AgentImpl = async (prompt, opts) => {
+      if (opts.label === 'setup') return { runId: 'run_r', leases: [] };
+      if (opts.label === 'report') return { reportPath: '/p/report.html', summary: [] };
+      if (opts.label === 'replay android') {
+        expect(prompt).toContain('deviceId: "emulator-5554"');
+        return replayResult([{ specId: 'restore-purchases', outcome: 'passed', flaky: true, attempts: 2, failedStep: 'restore' }]);
+      }
+      if (opts.label?.startsWith('replay ')) return replayResult([
+        { specId: 'login', outcome: 'passed', flaky: false, attempts: 1 },
+        { specId: 'restore-purchases', outcome: 'failed', flaky: false, attempts: 2, failedStep: 'restore', error: 'Timed out' },
+      ]);
+      if (opts.agentType === 'paritest:triage') return { findings: [{ findingId: 'fd_1', category: 'flaky', severity: 'medium', title: 'restore is flaky' }] };
+      throw new Error(`unexpected agent ${opts.agentType}`);
+    };
+    const { calls, phases, result } = await runWorkflow({ specs: ['login', 'restore-purchases'], platforms: ['web:desktop-chrome', 'android'], deviceIds: { android: 'emulator-5554' } }, impl, regress);
+    expect(phases).toEqual(['Setup', 'Replay', 'Triage', 'Report']);
+    const triage = calls.filter((c) => c.opts.agentType === 'paritest:triage');
+    expect(triage).toHaveLength(1);
+    expect(triage[0]!.prompt).toContain('specId=restore-purchases');
+    expect(triage[0]!.prompt).toContain('"flaky":true');
+    expect(triage[0]!.prompt).not.toContain('"specId":"login"');
+    expect(result.llmAgents).toEqual({ triage: 1 });
+  });
+
+  it('rejects iOS and empty specs', async () => {
+    const never: AgentImpl = async () => ({});
+    expect((await runWorkflow({ specs: [] }, never, regress)).result.error).toMatch(/args must be/);
+    expect((await runWorkflow({ specs: ['a'], platforms: ['ios'] }, never, regress)).result.error).toMatch(/not: ios/);
   });
 });

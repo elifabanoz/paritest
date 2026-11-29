@@ -5,6 +5,7 @@ import { Button } from '../components/Button';
 import { usePointerKind } from '../device';
 import { formatTrialEnd } from '../format';
 import { PLANS, type Plan, TRIAL_OFFER } from '../plans';
+import { lookupPreviousPurchases } from '../purchases';
 import { breakpoints, colors, spacing } from '../theme';
 
 type PaywallScreenProps = {
@@ -82,7 +83,10 @@ export function PaywallScreen({ onClose, onPurchased }: PaywallScreenProps) {
         label="Restore purchases"
         variant="secondary"
         style={styles.restore}
-        onPress={() => setRestoreMessage('No previous purchases found')}
+        onPress={() => {
+          setRestoreMessage(null);
+          void lookupPreviousPurchases().then(setRestoreMessage);
+        }}
       />
       {restoreMessage !== null && (
         <Text testID="restore-result" style={styles.muted}>

@@ -1,8 +1,8 @@
 ---
 name: qa
 description: Test an app with paritest - run paritest specs in isolated browsers across web profiles (desktop Chrome, iPhone WebKit, Pixel Chromium) and on Android devices or emulators, judge assertions with an independent oracle, diff the platforms and render an HTML parity report. Use when the user asks to test, QA or run paritest specs against an app (web and Android).
-argument-hint: "<spec files or ids> [on <base URL>] [on web, web:iphone-webkit, web:pixel-chrome]"
-allowed-tools: Workflow(paritest:run), mcp__plugin_paritest_qa-core__spec_validate, mcp__plugin_paritest_qa-core__spec_save, mcp__plugin_paritest_qa-core__spec_list, mcp__plugin_paritest_qa-core__spec_get, mcp__plugin_paritest_qa-core__run_create, mcp__plugin_paritest_qa-core__run_status, mcp__plugin_paritest_qa-core__run_finish, mcp__plugin_paritest_qa-core__device_list, mcp__plugin_paritest_qa-core__device_lease, mcp__plugin_paritest_qa-core__device_release, mcp__plugin_paritest_qa-core__report_render
+argument-hint: "[regress] <spec files or ids> [on <base URL>] [on web, web:iphone-webkit, web:pixel-chrome, android]"
+allowed-tools: Workflow(paritest:run), Workflow(paritest:regress), mcp__plugin_paritest_qa-core__replay_run, mcp__plugin_paritest_qa-core__replay_export, mcp__plugin_paritest_qa-core__flake_score, mcp__plugin_paritest_qa-core__spec_validate, mcp__plugin_paritest_qa-core__spec_save, mcp__plugin_paritest_qa-core__spec_list, mcp__plugin_paritest_qa-core__spec_get, mcp__plugin_paritest_qa-core__run_create, mcp__plugin_paritest_qa-core__run_status, mcp__plugin_paritest_qa-core__run_finish, mcp__plugin_paritest_qa-core__device_list, mcp__plugin_paritest_qa-core__device_lease, mcp__plugin_paritest_qa-core__device_release, mcp__plugin_paritest_qa-core__report_render
 ---
 # paritest QA run
 
@@ -15,6 +15,10 @@ You start one paritest run and report back. **You never judge whether the app is
 - **Base URL:** a URL in the request, else `app.web.baseUrl` in `.paritest/config.yaml`. If neither exists, ask the user. Its host must be in the plugin's allowed hosts (default: localhost, 127.0.0.1), otherwise qa-core refuses navigation.
 - **Platforms:** web profiles and `android` named in the request. "all web profiles" / "parity" means `web:desktop-chrome`, `web:iphone-webkit`, `web:pixel-chrome`. Default: `web`. iOS runs on CI and is imported later; say so if asked.
 - **Android app id** (only with `android`): the package name from the request, else `app.android.package` in `.paritest/config.yaml`; if neither exists, ask. The app must already be installed on an attached device or running emulator (`device_list` shows them).
+
+## Mode
+- **run** (default): agents execute the specs, an oracle judges, the platforms are diffed. At the end, replays are exported to `.paritest/replay/` for every target that completed.
+- **regress** (the request says regress, replay or re-run cheaply, or CI): no runner or oracle agents. qa-core replays the exported Playwright tests and Maestro flows, retries failures once (fail-then-pass is flaky), and a triage agent looks only at what broke. Needs saved spec ids that have been run once in run mode on the same platforms. Go to section 2c.
 
 ## 2a. Preferred: the parallel workflow
 If the **Workflow** tool is available, call it with `name: "paritest:run"` and
@@ -33,6 +37,11 @@ If the Workflow tool is not available, or the call is refused, use 2b.
 5. As each runner finishes, launch an oracle subagent for that target: `subagent_type: "paritest:oracle"`, prompt `runId=<runId> specId=<specId> platform=<platform>. Judge every assertion of the spec on this platform strictly from the recorded evidence and record each verdict with verdict_set.` Pass ids only, never the runner's result.
 6. For every spec that ran on two or more platforms, once all its targets are done: `subagent_type: "paritest:parity-analyst"`, prompt `runId=<runId> specId=<specId>. Compute the parity diff, separate real defects from expected platform differences using the evidence, and annotate each real diff.`
 7. Always, also after failures: `device_release` each lease, `run_finish` (releases anything still active), `report_render` `{ runId, format: "md" }` and `{ runId, format: "html" }`.
+
+## 2c. Regress mode
+Preferred: the Workflow tool with `name: "paritest:regress"` and `args: { "specs": [saved spec ids], "platforms": [...], "baseUrl": "..." (web, optional), "deviceIds": { "android": "..." } (optional) }`. Its result is `{ runId, reportPath, replays, triage, error }`.
+Without workflows: `run_create` (mode `replay`); `replay_run` once per platform (web profiles can run at the same time); for every target that failed or is flaky, one `paritest:triage` subagent per spec with the replay outcomes; then `run_finish` and `report_render` md and html.
+Tell the user how many targets passed, which are flaky (with `flake_score` if useful) and which failed, and the findings.
 
 ## 3. Tell the user
 - The HTML report path first (it is the shareable artifact), then the run folder (`.paritest/runs/<runId>/`, with `report.md`, `evidence/` and `trace.jsonl`).

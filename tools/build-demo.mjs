@@ -2,7 +2,7 @@
 // Builds the demo app's static web export and copies it, with the demo specs, into the plugin
 // (plugins/paritest/demo), so /paritest:demo works without Expo. Run after changing examples/.
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,5 +21,7 @@ run(win ? 'npm.cmd run export:web' : 'npm run export:web');
 rmSync(path.join(target, 'web'), { recursive: true, force: true });
 mkdirSync(path.join(target, 'specs'), { recursive: true });
 cpSync(path.join(app, 'dist'), path.join(target, 'web'), { recursive: true });
-for (const spec of ['login.yaml', 'paywall.yaml']) cpSync(path.join(repo, 'examples', 'specs', spec), path.join(target, 'specs', spec));
+for (const spec of readdirSync(path.join(repo, 'examples', 'specs')).filter((f) => f.endsWith('.yaml'))) {
+  cpSync(path.join(repo, 'examples', 'specs', spec), path.join(target, 'specs', spec));
+}
 console.log(`demo copied to ${path.relative(repo, target)}`);

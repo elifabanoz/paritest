@@ -93,6 +93,10 @@ The app root clips horizontal overflow (`overflow: 'hidden'` in `App.tsx`).
 Without it, Chromium's mobile emulation zooms the page out to fit the 464 px
 button and the clipping on Pixel 7 disappears.
 
+## Deliberate flaky step
+
+"Restore purchases" waits for a simulated store lookup that takes between 0.3 and 2.5 seconds (`src/purchases.ts`). [`examples/specs/restore.yaml`](../specs/restore.yaml) waits only 1.5 seconds for `restore-result`, so the same unchanged test passes on some runs and fails on others (about 70% pass in practice). paritest's replay retry classifies a fail-then-pass as **flaky** and `flake_score` reports the `restore` step, instead of calling it a product bug.
+
 ## Static export
 
 `npm run export:web` writes a self-contained single-page build to `dist/`
