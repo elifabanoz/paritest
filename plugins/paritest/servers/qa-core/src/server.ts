@@ -15,9 +15,12 @@ export const SERVER_VERSION = '0.1.0';
 /** The production gateway: Playwright MCP per web lease, allowedHosts from the plugin config. */
 export function createDefaultGateway(ctx: Context, env: NodeJS.ProcessEnv = process.env): DriverGateway {
   const allowedHosts = parseAllowedHosts(env.PARITEST_ALLOWED_HOSTS);
-  const webDriver = env.PARITEST_WEB_DRIVER && !/\$\{/.test(env.PARITEST_WEB_DRIVER) ? env.PARITEST_WEB_DRIVER : undefined;
+  const usable = (v: string | undefined) => (v && v.trim() && !/\$\{/.test(v) ? v.trim() : undefined);
+  const webDriver = usable(env.PARITEST_WEB_DRIVER);
+  // ${CLAUDE_PLUGIN_DATA}: pinned drivers are installed here once and started with node.
+  const dataDir = usable(env.PARITEST_PLUGIN_DATA) ?? usable(env.CLAUDE_PLUGIN_DATA);
   return new DriverGateway(ctx, {
-    factory: createPlaywrightFactory({ ...(webDriver ? { packageSpec: webDriver } : {}), log: ctx.log }),
+    factory: createPlaywrightFactory({ ...(webDriver ? { packageSpec: webDriver } : {}), dataDir, log: ctx.log }),
     allowedHosts,
     pinArgs: pinPlaywrightArgs,
   });

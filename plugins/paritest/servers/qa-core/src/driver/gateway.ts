@@ -12,6 +12,9 @@ import { requireStep, requireTarget } from '../tools/target.js';
 import { checkUrl, findUrls } from './hosts.js';
 
 export interface DriverSession {
+  /** Process id of the driver, when it runs as a child process. */
+  pid?: number;
+  launcher?: 'node' | 'npx';
   listTools(): Promise<Tool[]>;
   callTool(name: string, args: Record<string, unknown>, timeoutMs: number): Promise<CallToolResult>;
   close(): Promise<void>;

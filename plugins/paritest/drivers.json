@@ -1,0 +1,15 @@
+{
+  "$comment": "Pinned driver MCPs and the Playwright browser revisions they need. Single source of truth for qa-core and scripts/doctor.mjs; .mcp.json must match.",
+  "web": {
+    "package": "@playwright/mcp@0.0.86",
+    "browsers": {
+      "chromium": "1255",
+      "chromium-headless-shell": "1255",
+      "webkit": "2395",
+      "firefox": "1578"
+    }
+  },
+  "mobile": {
+    "package": "@mobilenext/mobile-mcp@1.0.20"
+  }
+}

@@ -1,0 +1,96 @@
+// Playwright-managed browsers (chromium, webkit, firefox) at the revisions the pinned driver needs.
+// System browsers (chrome, msedge) are not downloaded by paritest; doctor reports them instead.
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import pins from '../../../../drivers.json' with { type: 'json' };
+import { withFileLock } from './install.js';
+
+export type ManagedBrowser = 'chromium' | 'webkit' | 'firefox';
+export const MANAGED_BROWSERS: readonly ManagedBrowser[] = ['chromium', 'webkit', 'firefox'];
+
+export const PINNED_WEB_DRIVER: string = pins.web.package;
+export const PINNED_MOBILE_DRIVER: string = pins.mobile.package;
+const REVISIONS: Record<string, string> = pins.web.browsers;
+
+/** Folders a browser needs: headless Chromium runs the separate headless shell build. */
+const REQUIRED: Record<ManagedBrowser, string[]> = {
+  chromium: ['chromium', 'chromium-headless-shell'],
+  webkit: ['webkit'],
+  firefox: ['firefox'],
+};
+
+export function isManagedBrowser(b: string): b is ManagedBrowser {
+  return (MANAGED_BROWSERS as readonly string[]).includes(b);
+}
+
+/** Where Playwright keeps browsers (PLAYWRIGHT_BROWSERS_PATH or the per-OS cache). */
+export function browsersPath(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, home = os.homedir()): string | undefined {
+  const override = env.PLAYWRIGHT_BROWSERS_PATH;
+  if (override === '0') return undefined; // browsers live inside the package; cannot check from outside
+  if (override) return path.resolve(override);
+  if (platform === 'win32') return path.join(env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local'), 'ms-playwright');
+  if (platform === 'darwin') return path.join(home, 'Library', 'Caches', 'ms-playwright');
+  return path.join(env.XDG_CACHE_HOME ?? path.join(home, '.cache'), 'ms-playwright');
+}
+
+/** Folder names Playwright uses, e.g. chromium-headless-shell@1255 → chromium_headless_shell-1255. */
+export function requiredFolders(browser: ManagedBrowser, revisions: Record<string, string> = REVISIONS): string[] {
+  return REQUIRED[browser].map((name) => {
+    const rev = revisions[name];
+    if (!rev) throw new Error(`no pinned revision for ${name} in drivers.json`);
+    return `${name.replace(/-/g, '_')}-${rev}`;
+  });
+}
+
+/** Missing folders for a browser; a folder counts only once Playwright marked it INSTALLATION_COMPLETE. */
+export function missingBrowserFolders(browser: ManagedBrowser, root: string | undefined = browsersPath()): string[] {
+  if (!root) return [];
+  return requiredFolders(browser).filter((f) => !existsSync(path.join(root, f, 'INSTALLATION_COMPLETE')));
+}
+
+export function installBrowserCommand(browser: ManagedBrowser, spec: string = PINNED_WEB_DRIVER): string {
+  return `npx -y ${spec} install-browser ${browser}`;
+}
+
+export interface EnsureBrowserOptions {
+  /** Entry point of the installed driver; without it the npx fallback is used. */
+  binPath?: string | undefined;
+  spec?: string;
+  lockRoot: string;
+  log?: (message: string) => void;
+  /** For tests. */
+  run?: (command: string, args: string[]) => Promise<void>;
+}
+
+const runProcess = (command: string, args: string[]): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const shell = process.platform === 'win32' && command.endsWith('.cmd');
+    const child = shell
+      ? spawn([command, ...args].join(' '), { shell: true, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] })
+      : spawn(command, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    child.stderr?.on('data', (d: Buffer) => (stderr = (stderr + d.toString()).slice(-4000)));
+    child.on('error', reject);
+    child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`${command} ${args.join(' ')} exited with ${code}: ${stderr.trim()}`))));
+  });
+
+/** Downloads a Playwright-managed browser with the pinned driver's own installer, once. */
+export async function ensureBrowser(browser: ManagedBrowser, options: EnsureBrowserOptions): Promise<'present' | 'installed'> {
+  if (missingBrowserFolders(browser).length === 0) return 'present';
+  const log = options.log ?? (() => {});
+  const run = options.run ?? runProcess;
+  const spec = options.spec ?? PINNED_WEB_DRIVER;
+  return withFileLock(path.join(options.lockRoot, `browser-${browser}.lock`), async () => {
+    if (missingBrowserFolders(browser).length === 0) return 'present';
+    const started = Date.now();
+    log(`downloading ${browser} for ${spec} (first use)`);
+    if (options.binPath) await run(process.execPath, [options.binPath, 'install-browser', browser]);
+    else await run(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['-y', spec, 'install-browser', browser]);
+    const still = missingBrowserFolders(browser);
+    if (still.length) throw new Error(`${browser} install finished but ${still.join(', ')} is still missing`);
+    log(`${browser} ready in ${Date.now() - started} ms`);
+    return 'installed';
+  });
+}
