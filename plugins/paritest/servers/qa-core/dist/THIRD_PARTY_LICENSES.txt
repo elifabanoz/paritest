@@ -1,4 +1,4 @@
-Third-party software bundled into dist/index.js
+Third-party software bundled into dist/index.js and dist/cli.js
 ========================================================================
 
 @modelcontextprotocol/sdk@1.32.2 (MIT)

@@ -167,3 +167,15 @@ describe('findings in reports', () => {
     expect(md).toContain('- **high** · product bug · <b>Invalid Date</b> on iPhone (`fd_000000000002`)');
   });
 });
+
+describe('run_finish computes parity', () => {
+  it('stores the diffs of a run without an analyst', async () => {
+    const { finishRun } = await import('../src/tools/run.js');
+    record('web:desktop-chrome', {});
+    record('web:iphone-webkit', { trial: 'Invalid Date' });
+    record('web:pixel-chrome', {});
+    const fin = await finishRun(ctx, runId);
+    expect(fin.parity).toEqual({ realDiffs: 1, expectedDiffs: 0 });
+    expect(ctx.repos().diffs.forRun(runId).map((d) => d.key)).toEqual(['trial_text']);
+  });
+});

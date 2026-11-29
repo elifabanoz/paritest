@@ -249,7 +249,7 @@ runner agent ──driver_call(leaseId, tool, args)──▶ qa-core
 - `device_list(platform?)`: adb devices and emulators, Playwright browsers, and (on macOS) the simctl list.
 - `device_lease(runId, platform, deviceId?, ttlSec)` / `device_release(leaseId)`: **mutex.** Two agents cannot drive the same emulator at the same time. Leasing also starts the driver subprocess dedicated to that lease (§5.0).
 - `driver_tools(leaseId)`, `driver_call(leaseId, tool, args, { specId, stepId })`: the driver gateway.
-- `run_status(runId)`, `run_finish(runId)`
+- `run_status(runId)`, `run_finish(runId)`: finishing a run also releases its active leases and **computes its parity diffs** (deterministic, so replay runs get a parity report without an analyst; analyst annotations survive the recompute).
 
 **Recording (used by the runners)**
 - `step_record(runId, specId, platform, stepId, action, status, note, evidenceIds[])`: `done` requires at least one piece of evidence; the evidence must belong to the same target. The attempt number increments automatically. The target status is derived from the last attempt of each step (if a step with `on_fail: stop` is `blocked`/`error`, so is the target; if all are `done`/`skipped`, it is `completed`).
@@ -585,6 +585,12 @@ The demo app has three deliberate bugs (a date in the `"2026-12-06 09:00:00 UTC"
 | Web | Playwright, profiles: `web:desktop-chrome`, `web:iphone-webkit`, `web:pixel-chrome` | ubuntu runner, `npx playwright test` | Zero setup. iPhone emulation with WebKit is not real iOS Safari; it is a close approximation of it |
 | Android | mobile-mcp + emulator or USB device (adb) | ubuntu runner + `reactivecircus/android-emulator-runner` + Maestro | A development build or an APK for Expo |
 | iOS | **None** (Xcode runs only on macOS) | **macOS runner + simulator + Maestro**. Results are added to the run with `run_import` | A cloud real-device (BrowserStack/LambdaTest, Appium) adapter can be added later |
+
+### CLI and the iOS CI workflow (M5)
+
+`servers/qa-core/dist/cli.js` is a second bundle for CI that needs neither the MCP server nor a database: `validate <spec.yaml>...`, `export-maestro --platform ios|android --app-id <id> --out <dir> <spec.yaml>...`, `export-playwright --base-url <url> --out <dir> <spec.yaml>...`. Maestro flows compile with the overrides of the target platform (`platform_overrides.ios` on iOS).
+
+`.github/workflows/paritest-ios.yml` runs on a macOS runner: exports the iOS flows with the CLI, builds the demo app for the simulator (Expo prebuild, Release, JS bundled, no signing), boots an iPhone simulator, installs the app, replays every flow with the pinned Maestro (`MAESTRO_VERSION`), and uploads `results/<specId>/` (screenshots `paritest-after-<step>.png`, `junit.xml`) as an artifact. Locally, `run_import` with `format: "maestro"` and `platform: "ios"` brings each spec's folder into a run that has iOS targets, so iOS enters the same parity report. It runs on master when the demo, the specs or the replay compiler change, on demand, and on PRs labelled `ios`.
 
 ### iOS flow, in two stages
 

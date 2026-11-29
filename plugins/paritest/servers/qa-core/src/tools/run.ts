@@ -8,6 +8,7 @@ import { newRunId } from '../ids.js';
 import { anyPlatformCovers, PLATFORM_PATTERN } from '../spec/platform.js';
 import { loadSpec } from '../spec/store.js';
 import type { DriverGateway } from '../driver/gateway.js';
+import { runParity } from './judge.js';
 import { guarded, ok, ToolError } from './result.js';
 
 export const RUN_MODES = ['agentic', 'replay', 'explore'] as const satisfies readonly RunMode[];
@@ -174,9 +175,22 @@ export async function finishRun(ctx: Context, runId: string, gateway?: DriverGat
   if (!run) throw new ToolError(`unknown run id "${runId}"`);
   const releasedLeases = gateway ? await gateway.releaseRun(runId) : [];
   if (run.status !== 'finished') repos.runs.setStatus(runId, 'finished', ctx.now().toISOString());
+  // Parity is deterministic: compute it for every run (replays too). Analyst annotations survive.
+  let parityError: string | undefined;
+  try {
+    runParity(ctx, runId);
+  } catch (err) {
+    parityError = err instanceof Error ? err.message : String(err);
+  }
   const status = runStatus(ctx, runId);
   const incomplete = status.targets.filter((t) => t.status === 'queued' || t.status === 'running').map((t) => `${t.specId}@${t.platform}`);
-  return { ...status, incompleteTargets: incomplete, releasedLeases };
+  const diffs = repos.diffs.forRun(runId);
+  return {
+    ...status,
+    incompleteTargets: incomplete,
+    releasedLeases,
+    parity: { realDiffs: diffs.filter((d) => !d.expected).length, expectedDiffs: diffs.filter((d) => d.expected).length, ...(parityError ? { error: parityError } : {}) },
+  };
 }
 
 export function registerRunStatusTools(server: McpServer, ctx: Context, gateway?: DriverGateway): void {
@@ -195,7 +209,7 @@ export function registerRunStatusTools(server: McpServer, ctx: Context, gateway?
     'run_finish',
     {
       title: 'Finish a run',
-      description: 'Mark a run as finished so it can no longer be changed, and release any lease of the run that is still active. Returns the final status, targets that never completed and the leases it released.',
+      description: 'Mark a run as finished so it can no longer be changed, release any lease of the run that is still active, and compute its parity diffs (deterministic, also for replay runs; analyst annotations are kept). Returns the final status, targets that never completed, the leases it released and the diff counts.',
       inputSchema: runIdShape,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
