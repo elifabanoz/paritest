@@ -1,0 +1,14 @@
+# private notes and agent instructions — never commit
+CLAUDE.md
+CLAUDE.local.md
+PLAN.md
+notes/
+.claude/settings.local.json
+
+# runtime data
+.paritest/
+node_modules/
+*.log
+.env
+.env.*
+.DS_Store
