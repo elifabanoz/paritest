@@ -8,7 +8,7 @@ export interface Locator {
   text?: string;
 }
 
-export type ObservationType = 'text' | 'price' | 'date' | 'number' | 'presence' | 'count';
+export type ObservationType = 'text' | 'price' | 'date' | 'number' | 'presence' | 'visibility' | 'count';
 
 export interface Observation extends Locator {
   type: ObservationType;

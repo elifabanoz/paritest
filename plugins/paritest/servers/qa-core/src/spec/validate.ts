@@ -139,8 +139,9 @@ function semanticChecks(spec: Spec): { errors: ValidationIssue[]; warnings: Vali
         }
       });
     });
-    if (spec.platforms.length < 2) {
-      warnings.push({ path: ptr('parity'), message: 'parity is defined but the spec targets a single platform' });
+    // A bare platform (`web`) covers all of its profiles, so it can still be compared with itself.
+    if (spec.platforms.length < 2 && spec.platforms.every((p) => p.includes(':'))) {
+      warnings.push({ path: ptr('parity'), message: 'parity is defined but the spec targets a single platform profile' });
     }
   }
 

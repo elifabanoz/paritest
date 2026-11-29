@@ -324,7 +324,119 @@ export class LeaseRepository {
   }
 }
 
+export type Verdict = 'pass' | 'fail' | 'inconclusive';
+export const VERDICTS = ['pass', 'fail', 'inconclusive'] as const satisfies readonly Verdict[];
+
+export interface VerdictRecord extends TargetKey {
+  assertionId: string;
+  verdict: Verdict;
+  confidence: number;
+  reasoning: string;
+  evidenceIds: string[];
+  createdAt: string;
+}
+
+interface VerdictRow { run_id: string; spec_id: string; platform: string; assertion_id: string; verdict: Verdict; confidence: number; reasoning: string; evidence_ids: string; created_at: string }
+
+export class VerdictRepository {
+  constructor(private readonly db: SqlDatabase) {}
+
+  /** One verdict per (target, assertion); judging again replaces it. */
+  upsert(v: VerdictRecord): void {
+    this.db.run(
+      `INSERT INTO verdicts (run_id, spec_id, platform, assertion_id, verdict, confidence, reasoning, evidence_ids, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(run_id, spec_id, platform, assertion_id) DO UPDATE SET
+         verdict = excluded.verdict, confidence = excluded.confidence, reasoning = excluded.reasoning,
+         evidence_ids = excluded.evidence_ids, created_at = excluded.created_at`,
+      [v.runId, v.specId, v.platform, v.assertionId, v.verdict, v.confidence, v.reasoning, JSON.stringify(v.evidenceIds), v.createdAt],
+    );
+  }
+
+  forRun(runId: string): VerdictRecord[] {
+    return this.db
+      .all<VerdictRow>('SELECT * FROM verdicts WHERE run_id = ? ORDER BY spec_id, platform, assertion_id', [runId])
+      .map((r) => ({
+        runId: r.run_id, specId: r.spec_id, platform: r.platform, assertionId: r.assertion_id, verdict: r.verdict,
+        confidence: r.confidence, reasoning: r.reasoning, evidenceIds: json<string[]>(r.evidence_ids), createdAt: r.created_at,
+      }));
+  }
+}
+
+export interface DiffRecord {
+  id: string;
+  runId: string;
+  specId: string;
+  key: string;
+  stepId: string | null;
+  kind: string;
+  valuesByPlatform: Record<string, { raw: string | null; normalized: string | null } | null>;
+  /** Current decision: the spec rule's, unless an analyst annotated the diff. */
+  expected: boolean;
+  ruleExpected: boolean;
+  rule: string | null;
+  reason: string | null;
+  explanation: string;
+  analystNote: string | null;
+  annotatedAt: string | null;
+}
+
+interface DiffRow { id: string; run_id: string; spec_id: string; key: string; step_id: string | null; kind: string; values_by_platform: string; expected: number | null; rule_expected: number | null; rule: string | null; reason: string | null; explanation: string; analyst_note: string | null; annotated_at: string | null }
+
+const toDiff = (r: DiffRow): DiffRecord => ({
+  id: r.id, runId: r.run_id, specId: r.spec_id, key: r.key, stepId: r.step_id, kind: r.kind,
+  valuesByPlatform: json<DiffRecord['valuesByPlatform']>(r.values_by_platform),
+  expected: r.expected === 1, ruleExpected: r.rule_expected === 1, rule: r.rule, reason: r.reason,
+  explanation: r.explanation, analystNote: r.analyst_note, annotatedAt: r.annotated_at,
+});
+
+export class DiffRepository {
+  constructor(private readonly db: SqlDatabase) {}
+
+  /**
+   * Replaces the computed diffs of one spec in a run. Annotations survive a recompute for diffs
+   * that still exist (same deterministic id); diffs that disappeared are removed.
+   */
+  replaceForSpec(runId: string, specId: string, diffs: readonly Omit<DiffRecord, 'expected' | 'analystNote' | 'annotatedAt'>[]): DiffRecord[] {
+    return this.db.transaction(() => {
+      const keep = new Set(diffs.map((d) => d.id));
+      for (const old of this.forSpec(runId, specId)) if (!keep.has(old.id)) this.db.run('DELETE FROM diffs WHERE id = ?', [old.id]);
+      for (const d of diffs) {
+        this.db.run(
+          `INSERT INTO diffs (id, run_id, spec_id, key, step_id, kind, values_by_platform, expected, rule_expected, rule, reason, explanation)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             step_id = excluded.step_id, kind = excluded.kind, values_by_platform = excluded.values_by_platform,
+             rule_expected = excluded.rule_expected, rule = excluded.rule, reason = excluded.reason, explanation = excluded.explanation,
+             expected = CASE WHEN diffs.annotated_at IS NULL THEN excluded.expected ELSE diffs.expected END`,
+          [d.id, runId, specId, d.key, d.stepId, d.kind, JSON.stringify(d.valuesByPlatform), d.ruleExpected ? 1 : 0, d.ruleExpected ? 1 : 0, d.rule, d.reason, d.explanation],
+        );
+      }
+      return this.forSpec(runId, specId);
+    });
+  }
+
+  get(id: string): DiffRecord | undefined {
+    const r = this.db.get<DiffRow>('SELECT * FROM diffs WHERE id = ?', [id]);
+    return r ? toDiff(r) : undefined;
+  }
+
+  forSpec(runId: string, specId: string): DiffRecord[] {
+    return this.db.all<DiffRow>('SELECT * FROM diffs WHERE run_id = ? AND spec_id = ? ORDER BY step_id, key', [runId, specId]).map(toDiff);
+  }
+
+  forRun(runId: string): DiffRecord[] {
+    return this.db.all<DiffRow>('SELECT * FROM diffs WHERE run_id = ? ORDER BY spec_id, step_id, key', [runId]).map(toDiff);
+  }
+
+  annotate(id: string, expected: boolean, note: string, at: string): void {
+    this.db.run('UPDATE diffs SET expected = ?, analyst_note = ?, annotated_at = ? WHERE id = ?', [expected ? 1 : 0, note, at, id]);
+  }
+}
+
 export interface Repositories {
+  verdicts: VerdictRepository;
+  diffs: DiffRepository;
   leases: LeaseRepository;
   specs: SpecRepository;
   runs: RunRepository;
@@ -335,6 +447,8 @@ export interface Repositories {
 
 export function createRepositories(db: SqlDatabase): Repositories {
   return {
+    verdicts: new VerdictRepository(db),
+    diffs: new DiffRepository(db),
     leases: new LeaseRepository(db),
     specs: new SpecRepository(db),
     runs: new RunRepository(db),

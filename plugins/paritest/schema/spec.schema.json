@@ -149,7 +149,10 @@
         { "required": ["text"] }
       ],
       "properties": {
-        "type": { "enum": ["text", "price", "date", "number", "presence", "count"] },
+        "type": {
+          "enum": ["text", "price", "date", "number", "presence", "visibility", "count"],
+          "description": "presence: is the element there at all. visibility: visible, clipped (rendered but not fully inside the viewport), hidden or absent."
+        },
         "testId": { "type": "string", "minLength": 1 },
         "accessibilityLabel": { "type": "string", "minLength": 1 },
         "role": { "type": "string", "minLength": 1 },

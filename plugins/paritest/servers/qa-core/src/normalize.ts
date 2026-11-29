@@ -63,9 +63,20 @@ export function parsePrice(raw: string): PriceValue | undefined {
 const TRUTHY = new Set(['true', 'yes', 'present', 'visible', '1', 'shown', 'exists']);
 const FALSY = new Set(['false', 'no', 'absent', 'hidden', '0', 'missing', 'none', '']);
 
+const VISIBILITY: Record<string, string> = {
+  visible: 'visible', shown: 'visible', true: 'visible', present: 'visible',
+  clipped: 'clipped', partial: 'clipped', partially_visible: 'clipped', offscreen: 'clipped', 'off-screen': 'clipped', overflow: 'clipped',
+  hidden: 'hidden', invisible: 'hidden', false: 'hidden',
+  absent: 'absent', missing: 'absent', none: 'absent', '': 'absent',
+};
+
 /** Returns the normalized string stored in observations.normalized_value. */
 export function normalizeObservation(type: ObservationType, raw: string | null): string | null {
-  if (raw === null) return type === 'presence' ? 'absent' : null;
+  if (raw === null) return type === 'presence' || type === 'visibility' ? 'absent' : null;
+  if (type === 'visibility') {
+    const v = collapseWhitespace(raw).toLowerCase().replace(/\s+/g, '_');
+    return VISIBILITY[v] ?? v;
+  }
   switch (type) {
     case 'text':
       return collapseWhitespace(raw);

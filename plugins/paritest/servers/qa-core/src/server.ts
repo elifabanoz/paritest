@@ -4,6 +4,7 @@ import { DriverGateway } from './driver/gateway.js';
 import { parseAllowedHosts } from './driver/hosts.js';
 import { createPlaywrightFactory, pinPlaywrightArgs } from './driver/playwright.js';
 import { registerDeviceTools } from './tools/device.js';
+import { registerJudgeTools } from './tools/judge.js';
 import { registerRecordTools } from './tools/record.js';
 import { registerReportTools } from './tools/report.js';
 import { registerRunStatusTools, registerRunTools } from './tools/run.js';
@@ -41,6 +42,7 @@ export function createServer(ctx: Context, gateway: DriverGateway = createDefaul
   registerRunStatusTools(server, ctx, gateway);
   registerDeviceTools(server, ctx, gateway);
   registerRecordTools(server, ctx);
+  registerJudgeTools(server, ctx);
   registerReportTools(server, ctx);
   return server;
 }

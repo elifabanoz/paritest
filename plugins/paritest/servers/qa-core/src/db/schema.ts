@@ -165,6 +165,21 @@ INSERT INTO spec_versions (spec_id, version, hash, yaml, saved_at)
   SELECT id, version, hash, yaml, updated_at FROM specs;
 `,
   },
+  {
+    version: 3,
+    description: 'parity diff details and analyst annotations',
+    sql: `
+ALTER TABLE diffs ADD COLUMN step_id TEXT;
+ALTER TABLE diffs ADD COLUMN rule TEXT;
+ALTER TABLE diffs ADD COLUMN reason TEXT;
+ALTER TABLE diffs ADD COLUMN explanation TEXT NOT NULL DEFAULT '';
+-- expected as decided by the spec's rules; diffs.expected may be overridden by the analyst.
+ALTER TABLE diffs ADD COLUMN rule_expected INTEGER CHECK (rule_expected IS NULL OR rule_expected IN (0, 1));
+ALTER TABLE diffs ADD COLUMN annotated_at TEXT;
+CREATE INDEX diffs_run_spec ON diffs(run_id, spec_id);
+CREATE INDEX verdicts_run ON verdicts(run_id, spec_id, platform);
+`,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;

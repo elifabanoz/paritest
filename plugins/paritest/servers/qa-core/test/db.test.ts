@@ -70,7 +70,7 @@ describe('database driver', () => {
 describe('migrations', () => {
   it('creates the full schema and is idempotent', () => {
     const db = freshDb();
-    expect(migrate(db)).toEqual([1, 2]);
+    expect(migrate(db)).toEqual([1, 2, 3]);
     expect(schemaVersion(db)).toBe(LATEST_SCHEMA_VERSION);
     expect(migrate(db)).toEqual([]);
     const tables = db

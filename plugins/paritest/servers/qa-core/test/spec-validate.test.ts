@@ -132,3 +132,15 @@ describe('spec_validate', () => {
     });
   });
 });
+
+describe('parity platform warning', () => {
+  it('warns only for a single platform profile, not for a bare platform that covers several', () => {
+    const s = base();
+    s.platforms = ['web'];
+    s.parity.expected_differences = [s.parity.expected_differences[0]];
+    for (const step of s.steps) delete step.platform_overrides;
+    expect(validate(s).warnings).toEqual([]);
+    s.platforms = ['web:iphone-webkit'];
+    expect(validate(s).warnings.map((w) => w.message)).toEqual(['parity is defined but the spec targets a single platform profile']);
+  });
+});

@@ -42,6 +42,14 @@ describe('normalizeObservation', () => {
     expect(normalizeObservation('presence', null)).toBe('absent');
   });
 
+  it('normalizes visibility to visible / clipped / hidden / absent', () => {
+    expect(normalizeObservation('visibility', 'visible')).toBe('visible');
+    expect(normalizeObservation('visibility', 'Clipped')).toBe('clipped');
+    expect(normalizeObservation('visibility', 'partially visible')).toBe('clipped');
+    expect(normalizeObservation('visibility', 'hidden')).toBe('hidden');
+    expect(normalizeObservation('visibility', null)).toBe('absent');
+  });
+
   it('normalizes numbers, counts and dates', () => {
     expect(normalizeObservation('number', '1.234,5')).toBe('1234.5');
     expect(normalizeObservation('count', '3 items')).toBe('3');

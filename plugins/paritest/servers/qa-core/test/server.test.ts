@@ -12,9 +12,9 @@ import { isSqliteExperimentalWarning, installSqliteWarningFilter } from '../src/
 import { fixture, tempDir, testContext } from './helpers.js';
 
 const EXPECTED_TOOLS = [
-  'device_lease', 'device_list', 'device_release', 'driver_call', 'driver_tools',
-  'evidence_attach', 'observe', 'report_render', 'run_create', 'run_finish', 'run_status',
-  'spec_get', 'spec_list', 'spec_save', 'spec_validate', 'step_record',
+  'device_lease', 'device_list', 'device_release', 'diff_annotate', 'driver_call', 'driver_tools',
+  'evidence_attach', 'evidence_list', 'observe', 'parity_diff', 'report_render', 'run_create', 'run_finish', 'run_status',
+  'spec_get', 'spec_list', 'spec_save', 'spec_validate', 'step_record', 'verdict_set',
 ];
 
 const cleanups: (() => void | Promise<void>)[] = [];

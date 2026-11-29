@@ -1,0 +1,131 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { Context } from '../src/context.js';
+import { diffId, listEvidence, runParity, setVerdict } from '../src/tools/judge.js';
+import { attachEvidence, recordObservation, recordStep } from '../src/tools/record.js';
+import { createRun } from '../src/tools/run.js';
+import { saveSpec } from '../src/spec/store.js';
+import { fixture, testContext } from './helpers.js';
+
+const SPEC = 'paywall-monthly-purchase';
+const P = ['web:desktop-chrome', 'web:iphone-webkit', 'web:pixel-chrome'];
+let ctx: Context;
+let cleanup: () => void;
+let runId: string;
+
+beforeEach(() => {
+  ({ ctx, cleanup } = testContext());
+  saveSpec(ctx, fixture('paywall-monthly.yaml'));
+  runId = createRun(ctx, { specIds: [SPEC], platforms: P, mode: 'agentic' }).runId;
+});
+afterEach(() => cleanup());
+
+const t = (platform: string) => ({ runId, specId: SPEC, platform });
+
+/** Records the whole spec on a platform with the given observed values. */
+function record(platform: string, values: { price?: string | null; trial?: string | null; restore?: string | null }) {
+  const ev = (stepId: string) => attachEvidence(ctx, { ...t(platform), stepId, kind: 'a11y_tree', text: `- tree of ${stepId} on ${platform}`, meta: { phase: 'after' } }).id;
+  const ids: Record<string, string> = {};
+  for (const stepId of ['open-paywall', 'read-plans', 'purchase']) {
+    ids[stepId] = ev(stepId);
+    recordStep(ctx, { ...t(platform), stepId, status: 'done', evidenceIds: [ids[stepId]!], note: `RUNNER SAYS: looks great on ${platform}` });
+  }
+  const o = (key: string, raw: string | null) => recordObservation(ctx, { ...t(platform), stepId: 'read-plans', key, rawValue: raw, evidenceId: ids['read-plans'] });
+  o('monthly_price', values.price === undefined ? '$4.99 / month' : values.price);
+  o('trial_text', values.trial === undefined ? '7-day free trial' : values.trial);
+  o('restore_button', values.restore === undefined ? 'present' : values.restore);
+  return ids;
+}
+
+describe('evidence_list', () => {
+  it('gives the oracle evidence, observations and outcomes, never runner notes', () => {
+    record('web:desktop-chrome', {});
+    const out = listEvidence(ctx, t('web:desktop-chrome'), { stepIds: ['read-plans'] });
+    expect(JSON.stringify(out)).not.toContain('RUNNER SAYS');
+    expect(out.steps).toEqual([{ stepId: 'read-plans', status: 'done' }]);
+    expect(out.evidence).toHaveLength(1);
+    expect(out.evidence[0]).toMatchObject({ stepId: 'read-plans', kind: 'a11y_tree', phase: 'after', text: '- tree of read-plans on web:desktop-chrome' });
+    expect(String(out.evidence[0]!.path)).toMatch(/evidence[\\/]ev_[0-9a-f]{12}\.txt$/);
+    expect(out.observations.map((o) => o.key)).toEqual(['monthly_price', 'restore_button', 'trial_text']);
+  });
+});
+
+describe('verdict_set', () => {
+  it('requires evidence from the assertion steps of the same target', () => {
+    const chrome = record('web:desktop-chrome', {});
+    const iphone = record('web:iphone-webkit', {});
+    const base = { ...t('web:desktop-chrome'), assertionId: 'entitlement-active', verdict: 'pass' as const, confidence: 0.9, reasoning: 'premium badge visible' };
+    expect(() => setVerdict(ctx, { ...base, evidenceIds: [] })).toThrow(/needs evidence/);
+    expect(() => setVerdict(ctx, { ...base, evidenceIds: [iphone.purchase!] })).toThrow(/does not belong/);
+    expect(() => setVerdict(ctx, { ...base, evidenceIds: [chrome['open-paywall']!] })).toThrow(/evidence_from steps \(purchase\)/);
+    expect(() => setVerdict(ctx, { ...base, assertionId: 'nope', evidenceIds: [chrome.purchase!] })).toThrow(/no assertion "nope"/);
+    setVerdict(ctx, { ...base, evidenceIds: [chrome.purchase!, chrome['open-paywall']!] });
+    setVerdict(ctx, { ...base, verdict: 'inconclusive', confidence: 0.4, evidenceIds: [chrome.purchase!] }); // judging again replaces
+    expect(ctx.repos().verdicts.forRun(runId)).toEqual([expect.objectContaining({ platform: 'web:desktop-chrome', verdict: 'inconclusive', evidenceIds: [chrome.purchase] })]);
+  });
+});
+
+describe('parity_diff', () => {
+  it('stores real and expected diffs with stable ids, keeps annotations across recomputes and drops resolved diffs', () => {
+    record('web:desktop-chrome', {});
+    record('web:iphone-webkit', { trial: 'Invalid Date', restore: null }); // restore may be absent on web: expected
+    record('web:pixel-chrome', { price: null });
+
+    const [first] = runParity(ctx, runId);
+    expect(first!.platforms).toEqual(P);
+    expect(first!.realDiffs.map((d) => d.key).sort()).toEqual(['monthly_price', 'trial_text']);
+    expect(first!.expectedDiffs.map((d) => d.key)).toEqual(['restore_button']);
+    const trial = first!.realDiffs.find((d) => d.key === 'trial_text')!;
+    expect(trial.diffId).toBe(diffId(runId, SPEC, 'trial_text'));
+
+    // The analyst decides the price gap is expected after all.
+    const priceId = diffId(runId, SPEC, 'monthly_price');
+    ctx.repos().diffs.annotate(priceId, true, 'pixel profile hides prices by design', 'now');
+
+    // The trial text gets fixed and parity is recomputed.
+    recordObservation(ctx, { ...t('web:iphone-webkit'), stepId: 'read-plans', key: 'trial_text', rawValue: '7-day free trial' });
+    const [second] = runParity(ctx, runId);
+    expect(second!.realDiffs).toEqual([]);
+    expect(second!.expectedDiffs.map((d) => [d.key, d.analystNote])).toEqual([
+      ['monthly_price', 'pixel profile hides prices by design'],
+      ['restore_button', null],
+    ]);
+    expect(ctx.repos().diffs.get(trial.diffId)).toBeUndefined();
+  });
+
+  it('rejects unknown runs and specs not in the run', () => {
+    expect(() => runParity(ctx, 'run_nope')).toThrow(/unknown run/);
+    expect(() => runParity(ctx, runId, 'other-spec')).toThrow(/does not include spec/);
+  });
+});
+
+describe('reports with verdicts and parity', () => {
+  it('renders an escaped single-file HTML grid with red frames on real differences, and md sections', async () => {
+    const { renderReport } = await import('../src/tools/report.js');
+    const { oddPlatforms } = await import('../src/report/html.js');
+    const { readFileSync } = await import('node:fs');
+    const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+    for (const p of P) {
+      record(p, p === 'web:iphone-webkit' ? { trial: '<img src=x onerror=alert(1)>' } : {});
+      attachEvidence(ctx, { ...t(p), stepId: 'read-plans', kind: 'screenshot', bytes: Buffer.from(PNG, 'base64'), extension: 'png', meta: { phase: 'after' } });
+    }
+    const chrome = ctx.repos().evidence.forTarget(t('web:desktop-chrome')).find((e) => e.stepId === 'purchase')!;
+    setVerdict(ctx, { ...t('web:desktop-chrome'), assertionId: 'entitlement-active', verdict: 'pass', confidence: 0.95, reasoning: 'premium-badge is in the tree', evidenceIds: [chrome.id] });
+    runParity(ctx, runId);
+
+    const html = readFileSync(renderReport(ctx, runId, 'html').path, 'utf8');
+    expect(html).not.toContain('<img src=x onerror');
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(html.match(/<div class="shot diff">/g)).toHaveLength(1); // only the iPhone read-plans cell
+    expect(html).toContain('data:image/png;base64,');
+    expect(html).toMatch(/<b>1<\/b>cross-platform difference</);
+    expect(html).toContain('pill ok">pass</span>');
+
+    const md = readFileSync(renderReport(ctx, runId, 'md').path, 'utf8');
+    expect(md).toContain('### Parity');
+    expect(md).toMatch(/- ❗ \*\*difference\*\* — `trial_text` differs/);
+    expect(md).toContain('| `entitlement-active` | ✅ pass (95%)');
+
+    const d = ctx.repos().diffs.forRun(runId)[0]!;
+    expect(oddPlatforms(d, P)).toEqual(['web:iphone-webkit']);
+  });
+});
