@@ -1,0 +1,67 @@
+name: paritest-web
+
+# LLM-free regression of the demo on three web profiles: the specs are compiled into Playwright
+# tests with the paritest CLI and run with the pinned @playwright/test. The results JSON can be
+# brought into a paritest run with run_import (format "playwright-json").
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - examples/**
+      - plugins/paritest/demo/**
+      - plugins/paritest/servers/qa-core/src/compile/**
+      - .github/workflows/paritest-web.yml
+  pull_request:
+    paths:
+      - examples/**
+      - plugins/paritest/servers/qa-core/src/compile/**
+
+permissions:
+  contents: read
+
+env:
+  PLAYWRIGHT_TEST: '@playwright/test@1.66.0-alpha-2026-11-18'   # = plugins/paritest/drivers.json replay.web
+  BASE_URL: http://localhost:8099
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Serve the bundled demo app
+        run: |
+          node plugins/paritest/scripts/serve-demo.mjs --port 8099 --ttl 25 &
+          for i in $(seq 1 30); do curl -sf "$BASE_URL" > /dev/null && break; sleep 1; done
+
+      - name: Compile the specs into Playwright tests
+        run: node plugins/paritest/servers/qa-core/dist/cli.js export-playwright --base-url "$BASE_URL" --out replay examples/specs/login.yaml examples/specs/paywall.yaml
+
+      - name: Install the pinned test runner and browsers
+        working-directory: replay
+        run: |
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund --save-exact "$PLAYWRIGHT_TEST"
+          npx playwright install --with-deps chromium webkit
+
+      - name: Replay on desktop Chrome, iPhone WebKit and Pixel Chromium
+        working-directory: replay
+        env:
+          PARITEST_REPORT: results.json
+          PARITEST_OUTPUT_DIR: test-results
+        run: npx playwright test --project=web:desktop-chrome --project=web:iphone-webkit --project=web:pixel-chrome
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paritest-web-results
+          path: |
+            replay/results.json
+            replay/test-results/
+          retention-days: 14

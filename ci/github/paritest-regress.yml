@@ -1,0 +1,60 @@
+# paritest regression for your app in GitHub Actions: no LLM, no API key.
+#
+# 1. Run your specs once with /paritest:qa in Claude Code. Its Report phase exports replays to
+#    .paritest/replay/web/ (Playwright tests + playwright.config.ts). Commit that folder.
+# 2. Copy this file to .github/workflows/paritest-regress.yml and adapt the "Start the app" step.
+# 3. Pull the results into a paritest run locally with run_import (format "playwright-json") or
+#    `/paritest:qa regress` to get the parity report and triage.
+name: paritest-regress
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  # Keep this equal to plugins/paritest/drivers.json "replay.web" of the paritest version you use.
+  PLAYWRIGHT_TEST: '@playwright/test@1.66.0-alpha-2026-11-18'
+  PARITEST_BASE_URL: http://localhost:3000
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Start the app            # adapt to your project
+        run: |
+          npm ci
+          npm run build
+          npm start &
+          for i in $(seq 1 60); do curl -sf "$PARITEST_BASE_URL" > /dev/null && break; sleep 2; done
+
+      - name: Install the pinned test runner and browsers
+        working-directory: .paritest/replay/web
+        run: |
+          [ -f package.json ] || npm init -y > /dev/null
+          npm install --no-audit --no-fund --save-exact "$PLAYWRIGHT_TEST"
+          npx playwright install --with-deps chromium webkit
+
+      - name: Replay on all web profiles
+        working-directory: .paritest/replay/web
+        env:
+          PARITEST_REPORT: results.json
+          PARITEST_OUTPUT_DIR: test-results
+        run: npx playwright test --project=web:desktop-chrome --project=web:iphone-webkit --project=web:pixel-chrome
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paritest-results
+          path: |
+            .paritest/replay/web/results.json
+            .paritest/replay/web/test-results/

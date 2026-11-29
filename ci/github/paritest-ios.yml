@@ -1,0 +1,97 @@
+# paritest iOS replays on a macOS runner (adapt APP_ID, SPECS and the build steps to your app).
+# Copy to .github/workflows/ and bring the uploaded results into a run with run_import
+# (format "maestro", platform "ios", one folder per spec).
+name: paritest-ios
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - examples/**
+      - plugins/paritest/servers/qa-core/src/compile/**
+      - .github/workflows/paritest-ios.yml
+  pull_request:
+    types: [labeled, synchronize]
+
+permissions:
+  contents: read
+
+env:
+  MAESTRO_VERSION: 2.10.0
+  APP_ID: com.paritest.demo
+  SPECS: examples/specs/login.yaml examples/specs/paywall.yaml
+
+jobs:
+  ios:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ios')
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: examples/demo-app/package-lock.json
+
+      - name: Export Maestro flows from the specs
+        run: node plugins/paritest/servers/qa-core/dist/cli.js export-maestro --platform ios --app-id "$APP_ID" --out flows $SPECS
+
+      - name: Install the demo app's dependencies
+        working-directory: examples/demo-app
+        run: npm ci
+
+      - name: Generate the iOS project
+        working-directory: examples/demo-app
+        run: npx expo prebuild --platform ios
+
+      - name: Build for the simulator (Release, JS bundled)
+        working-directory: examples/demo-app/ios
+        run: |
+          set -euo pipefail
+          WORKSPACE=$(ls -d *.xcworkspace | head -1)
+          # Expo names the app scheme after the workspace; the other schemes belong to pods.
+          SCHEME="${WORKSPACE%.xcworkspace}"
+          echo "workspace=$WORKSPACE scheme=$SCHEME"
+          xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | tail -n 200; test ${PIPESTATUS[0]} -eq 0
+          APP=$(ls -d build/Build/Products/Release-iphonesimulator/*.app | head -1)
+          echo "APP_PATH=$PWD/$APP" >> "$GITHUB_ENV"
+
+      - name: Boot a simulator and install the app
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; c=[x for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")]; print(sorted(c, key=lambda x: x["name"])[-1]["udid"])')
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP_PATH"
+          xcrun simctl list devices | grep "$UDID"
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+
+      - name: Install Maestro ${{ env.MAESTRO_VERSION }}
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Replay the specs
+        run: |
+          set -uo pipefail
+          status=0
+          for flow in flows/*.yaml; do
+            id=$(basename "$flow" .yaml)
+            mkdir -p "results/$id"
+            maestro --device "$UDID" test "$flow" --format junit --output "results/$id/junit.xml" --test-output-dir "results/$id" || status=1
+            # Depending on the Maestro version, takeScreenshot writes to the working directory.
+            mv paritest-after-*.png "results/$id/" 2>/dev/null || true
+          done
+          ls -R results | head -50
+          echo "replay status $status (failures are results, not CI errors)"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paritest-ios-results
+          path: results/
+          retention-days: 14
