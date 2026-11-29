@@ -6,6 +6,7 @@ import type { Context } from '../context.js';
 import type { RunMode, RunRecord, TargetRecord } from '../db/repositories.js';
 import { newRunId } from '../ids.js';
 import { anyPlatformCovers, PLATFORM_PATTERN } from '../spec/platform.js';
+import { loadSpec } from '../spec/store.js';
 import { guarded, ok, ToolError } from './result.js';
 
 export const RUN_MODES = ['agentic', 'replay', 'explore'] as const satisfies readonly RunMode[];
@@ -123,5 +124,79 @@ export function registerRunTools(server: McpServer, ctx: Context): void {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
     async (input) => guarded(() => ok({ ...createRun(ctx, input) })),
+  );
+}
+
+// ---------- status / finish ----------
+
+export interface TargetSummary {
+  specId: string;
+  platform: string;
+  status: string;
+  steps: Record<string, number>;
+  stepsTotal: number;
+  evidence: number;
+  observations: number;
+}
+
+export function runStatus(ctx: Context, runId: string) {
+  const repos = ctx.repos();
+  const run = repos.runs.get(runId);
+  if (!run) throw new ToolError(`unknown run id "${runId}"`);
+  const targets: TargetSummary[] = repos.runs.targets(runId).map((t) => {
+    const steps = repos.steps.forTarget(t);
+    const latest = new Map(steps.map((s) => [s.stepId, s.status] as const));
+    const counts: Record<string, number> = {};
+    for (const s of latest.values()) counts[s] = (counts[s] ?? 0) + 1;
+    let stepsTotal = 0;
+    try {
+      stepsTotal = loadSpec(ctx, t.specId).spec.steps.length;
+    } catch {
+      stepsTotal = latest.size;
+    }
+    return {
+      specId: t.specId,
+      platform: t.platform,
+      status: t.status,
+      steps: counts,
+      stepsTotal,
+      evidence: repos.evidence.forTarget(t).length,
+      observations: repos.observations.forTarget(t).length,
+    };
+  });
+  return { runId, mode: run.mode, status: run.status, createdAt: run.createdAt, finishedAt: run.finishedAt, runDir: runDirFor(ctx, runId), targets };
+}
+
+export function finishRun(ctx: Context, runId: string) {
+  const repos = ctx.repos();
+  const run = repos.runs.get(runId);
+  if (!run) throw new ToolError(`unknown run id "${runId}"`);
+  if (run.status !== 'finished') repos.runs.setStatus(runId, 'finished', ctx.now().toISOString());
+  const status = runStatus(ctx, runId);
+  const incomplete = status.targets.filter((t) => t.status === 'queued' || t.status === 'running').map((t) => `${t.specId}@${t.platform}`);
+  return { ...status, incompleteTargets: incomplete };
+}
+
+export function registerRunStatusTools(server: McpServer, ctx: Context): void {
+  const runIdShape = { runId: z.string().min(1).max(64) };
+  server.registerTool(
+    'run_status',
+    {
+      title: 'Show run status',
+      description: 'Return a run with every target: status, latest step outcomes by status, evidence and observation counts.',
+      inputSchema: runIdShape,
+      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ runId }) => guarded(() => ok({ ...runStatus(ctx, runId) })),
+  );
+  server.registerTool(
+    'run_finish',
+    {
+      title: 'Finish a run',
+      description: 'Mark a run as finished so it can no longer be changed. Returns the final status and any targets that never completed.',
+      inputSchema: runIdShape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ runId }) => guarded(() => ok({ ...finishRun(ctx, runId) })),
   );
 }

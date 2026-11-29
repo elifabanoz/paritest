@@ -147,6 +147,24 @@ CREATE TABLE flake_history (
 CREATE INDEX flake_history_key ON flake_history(spec_id, platform, step_id);
 `,
   },
+  {
+    version: 2,
+    description: 'spec version history, evidence ids on steps',
+    sql: `
+ALTER TABLE steps ADD COLUMN evidence_ids TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(evidence_ids));
+
+CREATE TABLE spec_versions (
+  spec_id  TEXT NOT NULL REFERENCES specs(id) ON DELETE CASCADE,
+  version  INTEGER NOT NULL CHECK (version >= 1),
+  hash     TEXT NOT NULL,
+  yaml     TEXT NOT NULL,
+  saved_at TEXT NOT NULL,
+  PRIMARY KEY (spec_id, version)
+);
+INSERT INTO spec_versions (spec_id, version, hash, yaml, saved_at)
+  SELECT id, version, hash, yaml, updated_at FROM specs;
+`,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;

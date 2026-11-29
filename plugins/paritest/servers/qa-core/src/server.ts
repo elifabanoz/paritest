@@ -1,6 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Context } from './context.js';
-import { registerRunTools } from './tools/run.js';
+import { registerRecordTools } from './tools/record.js';
+import { registerReportTools } from './tools/report.js';
+import { registerRunStatusTools, registerRunTools } from './tools/run.js';
 import { registerSpecTools } from './tools/spec.js';
 
 export const SERVER_NAME = 'qa-core';
@@ -17,5 +19,8 @@ export function createServer(ctx: Context): McpServer {
   );
   registerSpecTools(server, ctx);
   registerRunTools(server, ctx);
+  registerRunStatusTools(server, ctx);
+  registerRecordTools(server, ctx);
+  registerReportTools(server, ctx);
   return server;
 }

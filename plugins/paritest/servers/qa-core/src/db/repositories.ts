@@ -4,6 +4,11 @@ import type { SqlDatabase } from './driver.js';
 export type RunMode = 'agentic' | 'replay' | 'explore';
 export type RunStatus = 'created' | 'running' | 'finished' | 'error';
 export type TargetStatus = 'queued' | 'running' | 'completed' | 'blocked' | 'error';
+export type StepStatus = 'done' | 'blocked' | 'error' | 'skipped';
+export type EvidenceKind = 'screenshot' | 'a11y_tree' | 'console' | 'network' | 'logcat' | 'video' | 'observation';
+
+export const EVIDENCE_KINDS = ['screenshot', 'a11y_tree', 'console', 'network', 'logcat', 'video', 'observation'] as const satisfies readonly EvidenceKind[];
+export const STEP_STATUSES = ['done', 'blocked', 'error', 'skipped'] as const satisfies readonly StepStatus[];
 
 export interface SpecRecord {
   id: string;
@@ -26,70 +31,78 @@ export interface RunRecord {
   finishedAt: string | null;
 }
 
-export interface TargetRecord {
+export interface TargetKey {
   runId: string;
   specId: string;
   platform: string;
+}
+
+export interface TargetRecord extends TargetKey {
   deviceId: string | null;
   status: TargetStatus;
 }
 
-interface SpecRow {
-  id: string;
-  title: string;
-  version: number;
-  hash: string;
-  yaml: string;
-  platforms: string;
-  tags: string;
-  updated_at: string;
+export interface StepRecord extends TargetKey {
+  id: number;
+  stepId: string;
+  attempt: number;
+  action: string | null;
+  status: StepStatus;
+  startedAt: string;
+  durationMs: number | null;
+  note: string | null;
+  evidenceIds: string[];
 }
 
-interface RunRow {
+export interface EvidenceRecord extends TargetKey {
   id: string;
-  created_at: string;
-  mode: RunMode;
-  status: RunStatus;
-  spec_ids: string;
-  platforms: string;
-  finished_at: string | null;
+  stepId: string | null;
+  kind: EvidenceKind;
+  /** Path relative to the run folder, with forward slashes. */
+  path: string;
+  sha256: string;
+  meta: Record<string, unknown>;
+  createdAt: string;
 }
 
-interface TargetRow {
-  run_id: string;
-  spec_id: string;
-  platform: string;
-  device_id: string | null;
-  status: TargetStatus;
+export interface ObservationRecord extends TargetKey {
+  stepId: string;
+  key: string;
+  rawValue: string | null;
+  normalizedValue: string | null;
+  evidenceId: string | null;
 }
+
+const json = <T>(s: string): T => JSON.parse(s) as T;
+
+interface SpecRow { id: string; title: string; version: number; hash: string; yaml: string; platforms: string; tags: string; updated_at: string }
+interface RunRow { id: string; created_at: string; mode: RunMode; status: RunStatus; spec_ids: string; platforms: string; finished_at: string | null }
+interface TargetRow { run_id: string; spec_id: string; platform: string; device_id: string | null; status: TargetStatus }
+interface StepRow { id: number; run_id: string; spec_id: string; platform: string; step_id: string; attempt: number; action: string | null; status: StepStatus; started_at: string; duration_ms: number | null; note: string | null; evidence_ids: string | null }
+interface EvidenceRow { id: string; run_id: string; spec_id: string; platform: string; step_id: string | null; kind: EvidenceKind; path: string; sha256: string; meta: string; created_at: string }
+interface ObservationRow { run_id: string; spec_id: string; platform: string; step_id: string; key: string; raw_value: string | null; normalized_value: string | null; evidence_id: string | null }
 
 const toSpec = (r: SpecRow): SpecRecord => ({
-  id: r.id,
-  title: r.title,
-  version: r.version,
-  hash: r.hash,
-  yaml: r.yaml,
-  platforms: JSON.parse(r.platforms) as string[],
-  tags: JSON.parse(r.tags) as string[],
-  updatedAt: r.updated_at,
+  id: r.id, title: r.title, version: r.version, hash: r.hash, yaml: r.yaml,
+  platforms: json<string[]>(r.platforms), tags: json<string[]>(r.tags), updatedAt: r.updated_at,
 });
-
 const toRun = (r: RunRow): RunRecord => ({
-  id: r.id,
-  createdAt: r.created_at,
-  mode: r.mode,
-  status: r.status,
-  specIds: JSON.parse(r.spec_ids) as string[],
-  platforms: JSON.parse(r.platforms) as string[],
-  finishedAt: r.finished_at,
+  id: r.id, createdAt: r.created_at, mode: r.mode, status: r.status,
+  specIds: json<string[]>(r.spec_ids), platforms: json<string[]>(r.platforms), finishedAt: r.finished_at,
 });
-
-const toTarget = (r: TargetRow): TargetRecord => ({
-  runId: r.run_id,
-  specId: r.spec_id,
-  platform: r.platform,
-  deviceId: r.device_id,
-  status: r.status,
+const toTarget = (r: TargetRow): TargetRecord => ({ runId: r.run_id, specId: r.spec_id, platform: r.platform, deviceId: r.device_id, status: r.status });
+const toStep = (r: StepRow): StepRecord => ({
+  id: r.id, runId: r.run_id, specId: r.spec_id, platform: r.platform, stepId: r.step_id, attempt: r.attempt,
+  action: r.action, status: r.status, startedAt: r.started_at, durationMs: r.duration_ms, note: r.note,
+  evidenceIds: r.evidence_ids ? json<string[]>(r.evidence_ids) : [],
+});
+const toEvidence = (r: EvidenceRow): EvidenceRecord => ({
+  id: r.id, runId: r.run_id, specId: r.spec_id, platform: r.platform, stepId: r.step_id, kind: r.kind,
+  path: r.path, sha256: r.sha256, meta: json<Record<string, unknown>>(r.meta), createdAt: r.created_at,
+});
+const toObservation = (r: ObservationRow): ObservationRecord => ({
+  runId: r.run_id, specId: r.spec_id, platform: r.platform, stepId: r.step_id, key: r.key,
+  rawValue: r.raw_value, normalizedValue: r.normalized_value, evidenceId: r.evidence_id,
 });
 
 export class SpecRepository {
@@ -104,24 +117,36 @@ export class SpecRepository {
     return ids.map((id) => this.get(id)).filter((s): s is SpecRecord => s !== undefined);
   }
 
+  list(): SpecRecord[] {
+    return this.db.all<SpecRow>('SELECT * FROM specs ORDER BY id').map(toSpec);
+  }
+
+  /** Stores the current spec and appends it to the version history. */
   upsert(spec: SpecRecord): void {
-    this.db.run(
-      `INSERT INTO specs (id, title, version, hash, yaml, platforms, tags, updated_at)
-       VALUES (:id, :title, :version, :hash, :yaml, :platforms, :tags, :updated_at)
-       ON CONFLICT(id) DO UPDATE SET
-         title = excluded.title, version = excluded.version, hash = excluded.hash, yaml = excluded.yaml,
-         platforms = excluded.platforms, tags = excluded.tags, updated_at = excluded.updated_at`,
-      {
-        id: spec.id,
-        title: spec.title,
-        version: spec.version,
-        hash: spec.hash,
-        yaml: spec.yaml,
-        platforms: JSON.stringify(spec.platforms),
-        tags: JSON.stringify(spec.tags),
-        updated_at: spec.updatedAt,
-      },
-    );
+    this.db.transaction(() => {
+      this.db.run(
+        `INSERT INTO specs (id, title, version, hash, yaml, platforms, tags, updated_at)
+         VALUES (:id, :title, :version, :hash, :yaml, :platforms, :tags, :updated_at)
+         ON CONFLICT(id) DO UPDATE SET
+           title = excluded.title, version = excluded.version, hash = excluded.hash, yaml = excluded.yaml,
+           platforms = excluded.platforms, tags = excluded.tags, updated_at = excluded.updated_at`,
+        {
+          id: spec.id, title: spec.title, version: spec.version, hash: spec.hash, yaml: spec.yaml,
+          platforms: JSON.stringify(spec.platforms), tags: JSON.stringify(spec.tags), updated_at: spec.updatedAt,
+        },
+      );
+      this.db.run(
+        `INSERT INTO spec_versions (spec_id, version, hash, yaml, saved_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(spec_id, version) DO UPDATE SET hash = excluded.hash, yaml = excluded.yaml, saved_at = excluded.saved_at`,
+        [spec.id, spec.version, spec.hash, spec.yaml, spec.updatedAt],
+      );
+    });
+  }
+
+  versions(id: string): { version: number; hash: string; savedAt: string }[] {
+    return this.db
+      .all<{ version: number; hash: string; saved_at: string }>('SELECT version, hash, saved_at FROM spec_versions WHERE spec_id = ? ORDER BY version', [id])
+      .map((r) => ({ version: r.version, hash: r.hash, savedAt: r.saved_at }));
   }
 }
 
@@ -135,20 +160,12 @@ export class RunRepository {
         `INSERT INTO runs (id, created_at, mode, status, spec_ids, platforms, finished_at)
          VALUES (:id, :created_at, :mode, :status, :spec_ids, :platforms, :finished_at)`,
         {
-          id: run.id,
-          created_at: run.createdAt,
-          mode: run.mode,
-          status: run.status,
-          spec_ids: JSON.stringify(run.specIds),
-          platforms: JSON.stringify(run.platforms),
-          finished_at: run.finishedAt,
+          id: run.id, created_at: run.createdAt, mode: run.mode, status: run.status,
+          spec_ids: JSON.stringify(run.specIds), platforms: JSON.stringify(run.platforms), finished_at: run.finishedAt,
         },
       );
       for (const t of targets) {
-        this.db.run(
-          'INSERT INTO targets (run_id, spec_id, platform, device_id, status) VALUES (?, ?, ?, ?, ?)',
-          [run.id, t.specId, t.platform, t.deviceId, t.status],
-        );
+        this.db.run('INSERT INTO targets (run_id, spec_id, platform, device_id, status) VALUES (?, ?, ?, ?, ?)', [run.id, t.specId, t.platform, t.deviceId, t.status]);
       }
     });
   }
@@ -158,18 +175,118 @@ export class RunRepository {
     return row ? toRun(row) : undefined;
   }
 
+  setStatus(id: string, status: RunStatus, finishedAt: string | null = null): void {
+    this.db.run('UPDATE runs SET status = ?, finished_at = ? WHERE id = ?', [status, finishedAt, id]);
+  }
+
   targets(runId: string): TargetRecord[] {
+    return this.db.all<TargetRow>('SELECT * FROM targets WHERE run_id = ? ORDER BY spec_id, platform', [runId]).map(toTarget);
+  }
+
+  target(key: TargetKey): TargetRecord | undefined {
+    const row = this.db.get<TargetRow>('SELECT * FROM targets WHERE run_id = ? AND spec_id = ? AND platform = ?', [key.runId, key.specId, key.platform]);
+    return row ? toTarget(row) : undefined;
+  }
+
+  setTargetStatus(key: TargetKey, status: TargetStatus): void {
+    this.db.run('UPDATE targets SET status = ? WHERE run_id = ? AND spec_id = ? AND platform = ?', [status, key.runId, key.specId, key.platform]);
+  }
+}
+
+export class StepRepository {
+  constructor(private readonly db: SqlDatabase) {}
+
+  nextAttempt(key: TargetKey, stepId: string): number {
+    const row = this.db.get<{ n: number | null }>(
+      'SELECT MAX(attempt) AS n FROM steps WHERE run_id = ? AND spec_id = ? AND platform = ? AND step_id = ?',
+      [key.runId, key.specId, key.platform, stepId],
+    );
+    return (row?.n ?? 0) + 1;
+  }
+
+  insert(step: Omit<StepRecord, 'id'>): StepRecord {
+    const r = this.db.run(
+      `INSERT INTO steps (run_id, spec_id, platform, step_id, attempt, action, status, started_at, duration_ms, note, evidence_ids)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [step.runId, step.specId, step.platform, step.stepId, step.attempt, step.action, step.status, step.startedAt, step.durationMs, step.note, JSON.stringify(step.evidenceIds)],
+    );
+    return { ...step, id: Number(r.lastInsertRowid) };
+  }
+
+  forTarget(key: TargetKey): StepRecord[] {
     return this.db
-      .all<TargetRow>('SELECT * FROM targets WHERE run_id = ? ORDER BY spec_id, platform', [runId])
-      .map(toTarget);
+      .all<StepRow>('SELECT * FROM steps WHERE run_id = ? AND spec_id = ? AND platform = ? ORDER BY id', [key.runId, key.specId, key.platform])
+      .map(toStep);
+  }
+
+  forRun(runId: string): StepRecord[] {
+    return this.db.all<StepRow>('SELECT * FROM steps WHERE run_id = ? ORDER BY id', [runId]).map(toStep);
+  }
+}
+
+export class EvidenceRepository {
+  constructor(private readonly db: SqlDatabase) {}
+
+  insert(e: EvidenceRecord): void {
+    this.db.run(
+      `INSERT INTO evidence (id, run_id, spec_id, platform, step_id, kind, path, sha256, meta, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [e.id, e.runId, e.specId, e.platform, e.stepId, e.kind, e.path, e.sha256, JSON.stringify(e.meta), e.createdAt],
+    );
+  }
+
+  get(id: string): EvidenceRecord | undefined {
+    const row = this.db.get<EvidenceRow>('SELECT * FROM evidence WHERE id = ?', [id]);
+    return row ? toEvidence(row) : undefined;
+  }
+
+  forTarget(key: TargetKey): EvidenceRecord[] {
+    return this.db
+      .all<EvidenceRow>('SELECT * FROM evidence WHERE run_id = ? AND spec_id = ? AND platform = ? ORDER BY created_at, id', [key.runId, key.specId, key.platform])
+      .map(toEvidence);
+  }
+
+  countForRun(runId: string): number {
+    return this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM evidence WHERE run_id = ?', [runId])?.n ?? 0;
+  }
+}
+
+export class ObservationRepository {
+  constructor(private readonly db: SqlDatabase) {}
+
+  /** One value per (target, key); recording again replaces it (e.g. after a retry). */
+  upsert(o: ObservationRecord): void {
+    this.db.run(
+      `INSERT INTO observations (run_id, spec_id, platform, step_id, key, raw_value, normalized_value, evidence_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(run_id, spec_id, platform, key) DO UPDATE SET
+         step_id = excluded.step_id, raw_value = excluded.raw_value,
+         normalized_value = excluded.normalized_value, evidence_id = excluded.evidence_id`,
+      [o.runId, o.specId, o.platform, o.stepId, o.key, o.rawValue, o.normalizedValue, o.evidenceId],
+    );
+  }
+
+  forTarget(key: TargetKey): ObservationRecord[] {
+    return this.db
+      .all<ObservationRow>('SELECT * FROM observations WHERE run_id = ? AND spec_id = ? AND platform = ? ORDER BY key', [key.runId, key.specId, key.platform])
+      .map(toObservation);
   }
 }
 
 export interface Repositories {
   specs: SpecRepository;
   runs: RunRepository;
+  steps: StepRepository;
+  evidence: EvidenceRepository;
+  observations: ObservationRepository;
 }
 
 export function createRepositories(db: SqlDatabase): Repositories {
-  return { specs: new SpecRepository(db), runs: new RunRepository(db) };
+  return {
+    specs: new SpecRepository(db),
+    runs: new RunRepository(db),
+    steps: new StepRepository(db),
+    evidence: new EvidenceRepository(db),
+    observations: new ObservationRepository(db),
+  };
 }

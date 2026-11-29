@@ -11,6 +11,11 @@ import { createServer } from '../src/server.js';
 import { isSqliteExperimentalWarning, installSqliteWarningFilter } from '../src/sqlite-warning.js';
 import { fixture, tempDir, testContext } from './helpers.js';
 
+const EXPECTED_TOOLS = [
+  'evidence_attach', 'observe', 'report_render', 'run_create', 'run_finish', 'run_status',
+  'spec_get', 'spec_list', 'spec_save', 'spec_validate', 'step_record',
+];
+
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
@@ -30,10 +35,10 @@ const body = (r: Awaited<ReturnType<Client['callTool']>>) =>
   JSON.parse((r.content as { type: string; text: string }[])[0]!.text) as Record<string, any>;
 
 describe('MCP server', () => {
-  it('lists the M0 tools', async () => {
+  it('lists every qa-core tool', async () => {
     const { client } = await connectedClient();
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(['run_create', 'spec_validate']);
+    expect(tools.map((t) => t.name).sort()).toEqual(EXPECTED_TOOLS);
   });
 
   it('validates a spec over MCP without touching the disk', async () => {
@@ -128,7 +133,7 @@ describe.runIf(existsSync(bundle))('dist bundle over stdio', () => {
     cleanups.push(() => client.close());
 
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(['run_create', 'spec_validate']);
+    expect(tools.map((t) => t.name).sort()).toEqual(EXPECTED_TOOLS);
     // run_create opens the database, which loads node:sqlite.
     const r = await client.callTool({ name: 'run_create', arguments: { specIds: ['ghost'], platforms: ['web'] } });
     expect(body(r).error).toMatch(/unknown spec ids/);
