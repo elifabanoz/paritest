@@ -1,11 +1,13 @@
 export const meta = {
   name: 'run',
-  description: 'Run paritest specs in parallel isolated browsers (web profiles), record every step with evidence, and render a report',
+  description: 'Run paritest specs in parallel isolated browsers (web profiles), judge assertions with an independent oracle, diff the platforms, and render a parity report',
   whenToUse: 'Started by /paritest:qa with args { specs, platforms, baseUrl }. Runs each spec x platform target in its own leased browser.',
   phases: [
     { title: 'Setup', detail: 'save specs, create the run, lease one isolated browser per target' },
     { title: 'Execute', detail: 'one web runner per target, in parallel' },
-    { title: 'Report', detail: 'release leases, finish the run, render the report' },
+    { title: 'Verify', detail: 'an independent oracle judges each target from evidence only' },
+    { title: 'Parity', detail: 'compare platforms per spec, separate real defects from expected differences' },
+    { title: 'Report', detail: 'release leases, finish the run, render md and html reports' },
   ],
 }
 
@@ -50,6 +52,22 @@ const runnerSchema = {
     stepsRecorded: { type: 'integer' },
     blockers: { type: 'array', items: { type: 'string' } },
   },
+}
+const oracleSchema = {
+  type: 'object',
+  required: ['verdicts'],
+  properties: {
+    verdicts: {
+      type: 'array',
+      items: { type: 'object', required: ['assertionId', 'verdict'], properties: { assertionId: { type: 'string' }, verdict: { enum: ['pass', 'fail', 'inconclusive'] }, confidence: { type: 'number' } } },
+    },
+  },
+}
+const parityItem = { type: 'object', required: ['diffId', 'key'], properties: { diffId: { type: 'string' }, key: { type: 'string' }, note: { type: 'string' } } }
+const paritySchema = {
+  type: 'object',
+  required: ['realDiffs', 'expectedDiffs'],
+  properties: { realDiffs: { type: 'array', items: parityItem }, expectedDiffs: { type: 'array', items: parityItem } },
 }
 const reportSchema = {
   type: 'object',
@@ -100,7 +118,14 @@ try {
         'Execute the spec through driver_call and record everything in qa-core.',
       { agentType: A('runners:web'), label: `${lease.platform}:${lease.specId}`, phase: 'Execute', schema: runnerSchema },
     )
-    return { specId: lease.specId, platform: lease.platform, ...(result ?? { status: 'error', stepsRecorded: 0, blockers: ['runner agent did not return'] }) }
+    const runner = { specId: lease.specId, platform: lease.platform, ...(result ?? { status: 'error', stepsRecorded: 0, blockers: ['runner agent did not return'] }) }
+    // VERIFY right after this target's runner, without waiting for the other targets.
+    // The oracle gets ids only: never the runner's result or blockers.
+    const judged = await agent(
+      `runId=${setup.runId} specId=${lease.specId} platform=${lease.platform}. Judge every assertion of the spec on this platform strictly from the recorded evidence and record each verdict with verdict_set.`,
+      { agentType: A('oracle'), label: `verify ${lease.platform}:${lease.specId}`, phase: 'Verify', schema: oracleSchema },
+    )
+    return { ...runner, verdicts: judged?.verdicts ?? null }
   })
 } catch (err) {
   // Keep going: the report and the lease release below must still happen.
@@ -108,11 +133,27 @@ try {
   log(`execute failed: ${executeError}`)
 }
 
-// 3) REPORT: always runs, also after failures, so no browser is left behind.
+// 4) PARITY: per spec that ran on two or more platforms; needs all of that spec's targets.
+const parity = []
+const specsByPlatformCount = new Map()
+for (const l of setup.leases) specsByPlatformCount.set(l.specId, (specsByPlatformCount.get(l.specId) ?? 0) + 1)
+const paritySpecs = [...specsByPlatformCount.entries()].filter(([, n]) => n > 1).map(([id]) => id)
+if (paritySpecs.length && !executeError) {
+  phase('Parity')
+  const results = await parallel(paritySpecs.map((specId) => () =>
+    agent(
+      `runId=${setup.runId} specId=${specId}. Compute the parity diff, separate real defects from expected platform differences using the evidence, and annotate each real diff.`,
+      { agentType: A('parity-analyst'), label: `parity ${specId}`, phase: 'Parity', schema: paritySchema },
+    ).then((r) => ({ specId, ...(r ?? { error: 'parity analyst did not return' }) })),
+  ))
+  parity.push(...results.filter(Boolean))
+}
+
+// 5) REPORT: always runs, also after failures, so no browser is left behind.
 phase('Report')
 const report = await agent(
   `Finish task. runId=${setup.runId}. Lease ids to release: ${JSON.stringify(setup.leases.map((l) => l.leaseId))}. ` +
-    'Release them, finish the run, render the md report. Return { reportPath, summary } or { error }.',
+    'Release them, finish the run, render the md report and then the html report. Return { reportPath (the html report), summary } or { error }.',
   { agentType: A('coordinator'), label: 'report', phase: 'Report', schema: reportSchema },
 )
 if (report?.reportPath) log(`report: ${report.reportPath}`)
@@ -121,5 +162,6 @@ return {
   reportPath: report?.reportPath ?? null,
   summary: report?.summary ?? [],
   runners,
+  parity,
   error: executeError ?? report?.error ?? null,
 }

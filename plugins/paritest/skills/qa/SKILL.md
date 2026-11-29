@@ -1,6 +1,6 @@
 ---
 name: qa
-description: Test a web app with paritest - run paritest specs in isolated browsers across web profiles (desktop Chrome, iPhone WebKit, Pixel Chromium), record every step with evidence, and render a report. Use when the user asks to test, QA or run paritest specs against an app (web in v0.1).
+description: Test a web app with paritest - run paritest specs in isolated browsers across web profiles (desktop Chrome, iPhone WebKit, Pixel Chromium), judge assertions with an independent oracle, diff the platforms and render an HTML parity report. Use when the user asks to test, QA or run paritest specs against an app (web in v0.1).
 argument-hint: "<spec files or ids> [on <base URL>] [on web, web:iphone-webkit, web:pixel-chrome]"
 allowed-tools: Workflow(paritest:run), mcp__plugin_paritest_qa-core__spec_validate, mcp__plugin_paritest_qa-core__spec_save, mcp__plugin_paritest_qa-core__spec_list, mcp__plugin_paritest_qa-core__spec_get, mcp__plugin_paritest_qa-core__run_create, mcp__plugin_paritest_qa-core__run_status, mcp__plugin_paritest_qa-core__run_finish, mcp__plugin_paritest_qa-core__device_list, mcp__plugin_paritest_qa-core__device_lease, mcp__plugin_paritest_qa-core__device_release, mcp__plugin_paritest_qa-core__report_render
 ---
@@ -18,7 +18,7 @@ You start one paritest run and report back. **You never judge whether the app is
 ## 2a. Preferred: the parallel workflow
 If the **Workflow** tool is available, call it with `name: "paritest:run"` and
 `args: { "specs": [...], "platforms": [...], "baseUrl": "..." }` (pass arrays as JSON values, not strings).
-It saves the specs, leases one isolated browser per target, runs the targets in parallel and always releases the browsers and renders the report. When it finishes, go to step 3 with its result `{ runId, reportPath, summary, runners, error }`.
+It saves the specs, leases one isolated browser per target, runs the targets in parallel, has an independent oracle judge each target, diffs the platforms, and always releases the browsers and renders the reports. When it finishes, go to step 3 with its result `{ runId, reportPath, summary, runners, parity, error }`.
 If the Workflow tool is not available, or the call is refused, use 2b.
 
 ## 2b. Fallback: the same phases without workflows
@@ -28,10 +28,13 @@ If the Workflow tool is not available, or the call is refused, use 2b.
 4. Launch one runner subagent per target with the Agent tool, `subagent_type: "paritest:runners:web"`, **all in the same message** so they run in parallel (at most 4 at a time; start the next batch when one finishes). Prompt with ids only:
    `runId=<runId> specId=<specId> platform=<platform> leaseId=<leaseId> baseUrl=<baseUrl>. Execute the spec through driver_call and record everything in qa-core.`
    Do not add your own expectations or hints about what the app should show.
-5. Always, also after failures: `device_release` each lease, `run_finish` (releases anything still active), `report_render` `{ runId, format: "md" }`.
+5. As each runner finishes, launch an oracle subagent for that target: `subagent_type: "paritest:oracle"`, prompt `runId=<runId> specId=<specId> platform=<platform>. Judge every assertion of the spec on this platform strictly from the recorded evidence and record each verdict with verdict_set.` Pass ids only, never the runner's result.
+6. For every spec that ran on two or more platforms, once all its targets are done: `subagent_type: "paritest:parity-analyst"`, prompt `runId=<runId> specId=<specId>. Compute the parity diff, separate real defects from expected platform differences using the evidence, and annotate each real diff.`
+7. Always, also after failures: `device_release` each lease, `run_finish` (releases anything still active), `report_render` `{ runId, format: "md" }` and `{ runId, format: "html" }`.
 
 ## 3. Tell the user
-- The report path and the run folder (`.paritest/runs/<runId>/`, with `evidence/` and `trace.jsonl`).
-- One line per target from the summary, plus each runner blocker.
-- Observations that differ between profiles (the report's "Same?" column) are worth pointing out, as facts, without calling them bugs yet.
-- Make clear these are step outcomes (could each step be performed), not verdicts. Verdicts and parity analysis come from the oracle and parity analyst in a later version.
+- The HTML report path first (it is the shareable artifact), then the run folder (`.paritest/runs/<runId>/`, with `report.md`, `evidence/` and `trace.jsonl`).
+- The real cross-platform differences, one line each, as the parity analyst noted them; then how many expected differences were filtered and why.
+- Failed and inconclusive assertions per platform, with the oracle's reasoning.
+- Runner blockers, if any.
+- Report facts from qa-core only. Do not add your own judgement of the app.
