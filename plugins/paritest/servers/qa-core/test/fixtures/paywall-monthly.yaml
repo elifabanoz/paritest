@@ -1,0 +1,54 @@
+id: paywall-monthly-purchase
+title: Monthly subscription purchase
+version: 1
+platforms: [web, android, ios]
+tags: [subscription, smoke]
+
+preconditions:
+  fresh_install: true
+  user: { kind: new, email: "qa+{{run_id}}@example.com" }
+  setup_api:
+    - { method: POST, url: "{{web.baseUrl}}/__test__/reset", body: { email: "{{user.email}}" } }
+
+steps:
+  - id: open-paywall
+    intent: "Tap the 'Go Premium' button on the home screen"
+    target: { testId: "upgrade-button", text: "Go Premium" }
+    expect:
+      - visible: { testId: "paywall" }
+        timeout_ms: 8000
+
+  - id: read-plans
+    intent: "Read the plan details on the paywall"
+    observe:
+      monthly_price:  { testId: "plan-monthly-price", type: price }
+      trial_text:     { testId: "plan-monthly-trial", type: text }
+      restore_button: { testId: "restore-purchases", type: presence }
+
+  - id: purchase
+    intent: "Select the monthly plan and complete the purchase"
+    target: { testId: "plan-monthly" }
+    platform_overrides:
+      ios:     { note: "StoreKit sandbox confirmation sheet appears; press Subscribe" }
+      android: { note: "Google Play test payment dialog; requires a license tester account" }
+      web:     { note: "Payment provider test mode with a published test card" }
+    expect:
+      - visible: { testId: "premium-badge" }
+        timeout_ms: 20000
+    on_fail: stop
+
+assertions:
+  - id: entitlement-active
+    check: "After purchase the premium feature screen can be opened"
+    evidence_from: [purchase]
+
+parity:
+  compare: [monthly_price, trial_text, restore_button, status]
+  expected_differences:
+    - key: monthly_price
+      rule: same_currency_and_tier
+      reason: "Store prices can differ by country and platform"
+    - key: restore_button
+      platforms: [web]
+      rule: may_be_absent
+      reason: "Restore on web goes through the account page"
