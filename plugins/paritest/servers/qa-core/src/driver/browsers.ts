@@ -12,6 +12,7 @@ export const MANAGED_BROWSERS: readonly ManagedBrowser[] = ['chromium', 'webkit'
 
 export const PINNED_WEB_DRIVER: string = pins.web.package;
 export const PINNED_MOBILE_DRIVER: string = pins.mobile.package;
+export const PINNED_REPLAY_WEB: string = pins.replay.web;
 const REVISIONS: Record<string, string> = pins.web.browsers;
 
 /** Folders a browser needs: headless Chromium runs the separate headless shell build. */

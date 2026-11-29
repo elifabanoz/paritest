@@ -1,5 +1,5 @@
 {
-  "$comment": "Pinned driver MCPs and the Playwright browser revisions they need. Single source of truth for qa-core and scripts/doctor.mjs; .mcp.json must match.",
+  "$comment": "Pinned driver MCPs, the Playwright browser revisions they need, and the replay runners (same playwright-core as the web driver, so the same browsers). Single source of truth for qa-core and scripts/doctor.mjs; .mcp.json must match.",
   "web": {
     "package": "@playwright/mcp@0.0.86",
     "browsers": {
@@ -11,5 +11,11 @@
   },
   "mobile": {
     "package": "@mobilenext/mobile-mcp@1.0.20"
+  },
+  "replay": {
+    "web": "@playwright/test@1.66.0-alpha-2026-11-18",
+    "maestro": {
+      "minVersion": "2.0.0"
+    }
   }
 }

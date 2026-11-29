@@ -434,7 +434,78 @@ export class DiffRepository {
   }
 }
 
+export type FlakeOutcome = 'pass' | 'fail' | 'flaky';
+
+export interface FlakeRecord {
+  specId: string;
+  platform: string;
+  stepId: string | null;
+  runId: string;
+  outcome: FlakeOutcome;
+  recordedAt: string;
+}
+
+export class FlakeRepository {
+  constructor(private readonly db: SqlDatabase) {}
+
+  insert(r: FlakeRecord): void {
+    this.db.run('INSERT INTO flake_history (spec_id, platform, step_id, run_id, outcome, recorded_at) VALUES (?, ?, ?, ?, ?, ?)', [r.specId, r.platform, r.stepId, r.runId, r.outcome, r.recordedAt]);
+  }
+
+  /** Most recent first. */
+  history(specId: string, platform?: string, limit = 50): FlakeRecord[] {
+    const rows = platform
+      ? this.db.all<{ spec_id: string; platform: string; step_id: string | null; run_id: string; outcome: FlakeOutcome; recorded_at: string }>(
+          'SELECT * FROM flake_history WHERE spec_id = ? AND platform = ? ORDER BY id DESC LIMIT ?', [specId, platform, limit])
+      : this.db.all<{ spec_id: string; platform: string; step_id: string | null; run_id: string; outcome: FlakeOutcome; recorded_at: string }>(
+          'SELECT * FROM flake_history WHERE spec_id = ? ORDER BY id DESC LIMIT ?', [specId, limit]);
+    return rows.map((r) => ({ specId: r.spec_id, platform: r.platform, stepId: r.step_id, runId: r.run_id, outcome: r.outcome, recordedAt: r.recorded_at }));
+  }
+}
+
+export type FindingCategory = 'product_bug' | 'test_bug' | 'environment' | 'flaky';
+export type FindingSeverity = 'critical' | 'high' | 'medium' | 'low';
+export const FINDING_CATEGORIES = ['product_bug', 'test_bug', 'environment', 'flaky'] as const satisfies readonly FindingCategory[];
+export const FINDING_SEVERITIES = ['critical', 'high', 'medium', 'low'] as const satisfies readonly FindingSeverity[];
+
+export interface FindingRecord {
+  id: string;
+  runId: string;
+  category: FindingCategory;
+  severity: FindingSeverity;
+  title: string;
+  bodyMd: string;
+  linkedVerdicts: string[];
+  linkedDiffs: string[];
+  createdAt: string;
+}
+
+export class FindingRepository {
+  constructor(private readonly db: SqlDatabase) {}
+
+  insert(f: FindingRecord): void {
+    this.db.run(
+      'INSERT INTO findings (id, run_id, category, severity, title, body_md, linked_verdicts, linked_diffs, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [f.id, f.runId, f.category, f.severity, f.title, f.bodyMd, JSON.stringify(f.linkedVerdicts), JSON.stringify(f.linkedDiffs), f.createdAt],
+    );
+  }
+
+  forRun(runId: string): FindingRecord[] {
+    return this.db
+      .all<{ id: string; run_id: string; category: FindingCategory; severity: FindingSeverity; title: string; body_md: string; linked_verdicts: string; linked_diffs: string; created_at: string }>(
+        "SELECT * FROM findings WHERE run_id = ? ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, created_at",
+        [runId],
+      )
+      .map((r) => ({
+        id: r.id, runId: r.run_id, category: r.category, severity: r.severity, title: r.title, bodyMd: r.body_md,
+        linkedVerdicts: json<string[]>(r.linked_verdicts), linkedDiffs: json<string[]>(r.linked_diffs), createdAt: r.created_at,
+      }));
+  }
+}
+
 export interface Repositories {
+  flakes: FlakeRepository;
+  findings: FindingRepository;
   verdicts: VerdictRepository;
   diffs: DiffRepository;
   leases: LeaseRepository;
@@ -447,6 +518,8 @@ export interface Repositories {
 
 export function createRepositories(db: SqlDatabase): Repositories {
   return {
+    flakes: new FlakeRepository(db),
+    findings: new FindingRepository(db),
     verdicts: new VerdictRepository(db),
     diffs: new DiffRepository(db),
     leases: new LeaseRepository(db),

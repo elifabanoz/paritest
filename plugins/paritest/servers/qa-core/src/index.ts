@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createContext, resolvePluginRoot, resolveProjectDir } from './context.js';
 import { isSupportedNodeVersion, nodeVersionError } from './node-version.js';
-import { createDefaultGateway, createServer, SERVER_VERSION } from './server.js';
+import { createDefaultRuntime, createServer, SERVER_VERSION } from './server.js';
 import { installSqliteWarningFilter } from './sqlite-warning.js';
 
 async function main(): Promise<void> {
@@ -19,8 +19,9 @@ async function main(): Promise<void> {
   const ctx = createContext({ projectDir, pluginRoot });
   ctx.log(`v${SERVER_VERSION} starting; projectDir=${projectDir} (from ${source}); cwd=${process.cwd()}`);
 
-  const gateway = createDefaultGateway(ctx);
-  const server = createServer(ctx, gateway);
+  const runtime = createDefaultRuntime(ctx);
+  const gateway = runtime.gateway;
+  const server = createServer(ctx, runtime);
   let shuttingDown = false;
   const shutdown = () => {
     if (shuttingDown) return;

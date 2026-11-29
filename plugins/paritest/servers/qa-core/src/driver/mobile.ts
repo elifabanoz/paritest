@@ -44,7 +44,9 @@ export function createMobileFactory(options: MobileFactoryOptions = {}): DriverF
       label: packageSpec,
       log,
       // The driver finds adb through ANDROID_HOME; telemetry stays off.
-      env: { MOBILEMCP_DISABLE_TELEMETRY: '1', ...(sdk ? { ANDROID_HOME: sdk } : {}) },
+      // Legacy robot = adb + uiautomator: devices are adb serials (emulator-5554), the same ids
+      // device_list and the lease mutex use. The default mobilecli robot names emulators by AVD.
+      env: { MOBILEMCP_DISABLE_TELEMETRY: '1', MOBILEMCP_LEGACY_ROBOT: '1', ...(sdk ? { ANDROID_HOME: sdk } : {}) },
     });
   };
 }
