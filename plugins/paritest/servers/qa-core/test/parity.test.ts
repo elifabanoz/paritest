@@ -93,3 +93,14 @@ describe('computeParity', () => {
     expect(computeParity({ spec: s, platforms: P, observations: obs({ 'web:iphone-webkit': { trial_text: v('text', 'x') } }), stepStatus: allDone })).toEqual([]);
   });
 });
+
+describe('platforms that cannot observe', () => {
+  it('leaves a platform without any observation out of value diffs but keeps its step outcomes', () => {
+    const o = { ...obs({ 'web:iphone-webkit': { trial_text: v('text', 'Invalid Date') } }), ios: {} };
+    const status = { ...allDone, ios: { 'open-paywall': 'done', 'read-plans': 'done', purchase: 'blocked' } };
+    const diffs = computeParity({ spec: spec(), platforms: [...P, 'ios'], observations: o, stepStatus: status });
+    expect(diffs.map((d) => d.key)).toEqual(['trial_text', 'status:purchase']);
+    expect(Object.keys(diffs[0]!.valuesByPlatform)).toEqual(P);
+    expect(Object.keys(diffs[1]!.valuesByPlatform)).toEqual([...P, 'ios']);
+  });
+});

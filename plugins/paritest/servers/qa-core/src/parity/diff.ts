@@ -107,19 +107,22 @@ export function computeParity(input: ParityInput): ParityDiff[] {
   const stepOfKey = new Map<string, string>();
   for (const s of spec.steps) for (const k of Object.keys(s.observe ?? {})) stepOfKey.set(k, s.id);
 
+  // A platform with no observations at all cannot report values (e.g. Maestro replays): leave it out of
+  // value comparisons instead of flagging every key as "not observed". Step outcomes still compare.
+  const observing = platforms.filter((p) => Object.keys(input.observations[p] ?? {}).length > 0);
   for (const key of spec.parity.compare) {
-    if (key === STATUS_KEY) continue;
+    if (key === STATUS_KEY || observing.length < 2) continue;
     const values: Record<string, PlatformValue | null> = {};
-    for (const p of platforms) values[p] = input.observations[p]?.[key] ?? null;
-    if (new Set(platforms.map((p) => display(values[p] ?? undefined))).size <= 1) continue;
-    const anyMissing = platforms.some((p) => isAbsent(values[p]));
+    for (const p of observing) values[p] = input.observations[p]?.[key] ?? null;
+    if (new Set(observing.map((p) => display(values[p] ?? undefined))).size <= 1) continue;
+    const anyMissing = observing.some((p) => isAbsent(values[p]));
     diffs.push({
       key,
       stepId: stepOfKey.get(key) ?? null,
       kind: anyMissing ? 'missing' : 'value',
       valuesByPlatform: values,
-      ...judge(spec, key, Object.fromEntries(platforms.map((p) => [p, values[p] ?? undefined])), platforms),
-      explanation: describe(key, values, platforms),
+      ...judge(spec, key, Object.fromEntries(observing.map((p) => [p, values[p] ?? undefined])), observing),
+      explanation: describe(key, values, observing),
     });
   }
 
