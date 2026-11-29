@@ -119,7 +119,7 @@ paritest/                              # repo kökü = marketplace
   "description": "Multi-agent QA across web, Android and iOS with cross-platform parity diffing",
   "author": { "name": "Ayşenur Elif Abanoz", "url": "https://elifabanoz.com" },
   "repository": "https://github.com/elifabanoz/paritest",
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "keywords": ["qa", "testing", "mobile", "playwright", "maestro", "multi-agent"],
   "userConfig": {
     "web_base_url":   { "type": "string", "title": "Web base URL", "description": "Test edilecek web uygulamasının adresi (ör. http://localhost:8081)" },

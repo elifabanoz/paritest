@@ -12,4 +12,5 @@ Multi-agent QA plugin for Claude Code. One platform-agnostic test spec runs on *
 
 ## License
 
-MIT
+[PolyForm Noncommercial 1.0.0](LICENSE.md) — free for personal, research, educational and other noncommercial use.
+For commercial use, please get in touch: https://elifabanoz.com
