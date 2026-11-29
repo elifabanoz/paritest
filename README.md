@@ -1,8 +1,111 @@
 # paritest
 
-Multi-agent QA plugin for Claude Code. One platform-agnostic test spec runs on **web, Android and iOS** in parallel, an **independent oracle agent** judges every assertion strictly from evidence, and a single report shows **exactly where your platforms disagree**.
+**One test spec. Web, Android, iOS. An independent judge that can't pass a step without evidence — and a report that shows you exactly where your platforms disagree.**
 
-> Status: design phase. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+paritest is a multi-agent QA plugin for [Claude Code](https://claude.com/claude-code). You describe a flow once, at the level of intent ("tap *Go Premium*, read the plan prices"). Runner agents execute it on every platform in parallel and record every step with screenshots and accessibility trees. A separate oracle agent, which never sees the runners' narrative, judges your assertions from that evidence alone. A parity analyst compares the platforms and separates real defects from differences you declared as expected.
+
+> **v0.1 runs on web profiles with zero setup:** desktop Chrome, iPhone (WebKit engine + iPhone viewport) and Pixel (Chromium + Pixel viewport). Native Android and iOS come next; the architecture already treats them as platforms (see [Roadmap](#roadmap)).
+
+![The parity report: the same paywall step on desktop Chrome, iPhone (WebKit) and Pixel (Chromium); the two phone cells are framed in red with the reason underneath](docs/report-grid.png)
+
+<sub>A real run of the bundled demo. Desktop is fine; on both phones the Restore button runs off the screen, and on the iPhone profile the yearly price is gone and the trial date reads "Invalid Date".</sub>
+
+## Quick start
+
+```
+/plugin marketplace add elifabanoz/paritest
+/plugin install paritest@paritest
+/paritest:demo
+```
+
+`/paritest:demo` serves a small bundled app with three deliberate cross-platform bugs, runs it on all three web profiles and opens the HTML parity report. No app of your own needed.
+
+Then point it at yours:
+
+```
+/paritest:qa .paritest/specs/signup.yaml on http://localhost:3000 on all web profiles
+```
+
+## What you get
+
+A single HTML file per run: rows are the steps of your spec, columns are the platforms, every cell is the screenshot of that step on that platform. Cells where a platform disagrees are framed in red with a one-sentence explanation. Differences you declared as expected (a desktop-only banner, "Click" vs "Tap") are listed separately with your reason, so they never drown out the real ones.
+
+![Findings: three real differences, two expected differences filtered with the spec's reasons](docs/report-findings.png)
+
+From the bundled demo:
+
+| Found | Desktop Chrome | iPhone (WebKit) | Pixel (Chromium) |
+|---|---|---|---|
+| Yearly price | `$39.99 / year` | **missing** | `$39.99 / year` |
+| Trial end | `Trial ends Dec 6, 2026` | **`Trial ends Invalid Date`** | `Trial ends Dec 6, 2026` |
+| Restore purchases button | visible | **cut off** | **cut off** |
+| App banner | shown | absent — *expected, desktop only* | absent — *expected* |
+
+## How it is different
+
+| | Driver MCPs (Playwright, mobile-mcp, Appium) | paritest |
+|---|---|---|
+| Test definition | Imperative tool calls per platform | One intent-level spec, same step ids on every platform |
+| Who decides pass/fail | The agent that ran the test | An independent oracle that only sees evidence; no verdict without evidence |
+| Cross-platform comparison | — | Parity diff by step and observed value, with declared expected differences |
+| Isolation | One shared browser / device per session | One isolated browser (or device lease) per spec × platform |
+| Audit trail | Chat transcript | Every driver call traced, every screenshot and tree stored and hashed |
+
+paritest does not reimplement drivers: it runs pinned versions of existing driver MCPs behind its own gateway.
+
+## A spec
+
+```yaml
+id: paywall-parity
+title: Paywall looks the same everywhere
+version: 1
+platforms: [web]            # bare web = every web profile
+steps:
+  - id: open-paywall
+    intent: "Tap the 'Go Premium' button"
+    target: { testId: upgrade-button }
+    expect:
+      - visible: { testId: paywall }
+  - id: read-paywall
+    intent: "Read what a buyer sees"
+    observe:
+      yearly_price:   { testId: plan-yearly-price, type: price }
+      restore_button: { testId: restore-purchases, type: visibility }
+      app_banner:     { testId: app-banner, type: presence }
+assertions:
+  - id: paywall-complete
+    check: "Both plan prices and a fully visible Restore purchases button are shown"
+    evidence_from: [read-paywall]
+parity:
+  compare: [yearly_price, restore_button, app_banner, status]
+  expected_differences:
+    - key: app_banner
+      platforms: [web:iphone-webkit, web:pixel-chrome]
+      rule: may_be_absent
+      reason: "Desktop-only banner"
+```
+
+Full schema: [`plugins/paritest/schema/spec.schema.json`](plugins/paritest/schema/spec.schema.json). Examples: [`examples/specs`](examples/specs).
+
+## How it works
+
+```
+/paritest:qa  ──►  workflow  run.js
+                   Setup ─► Execute (runners, parallel) ─► Verify (oracle) ─► Parity (analyst) ─► Report
+                                │                              │                    │
+                                ▼                              ▼                    ▼
+                   qa-core MCP: specs · runs · leases · driver gateway · evidence · verdicts · diffs · reports (SQLite)
+                                │
+                                ▼
+                   pinned driver MCPs, one process per lease (Playwright MCP today; mobile-mcp next)
+```
+
+- **Runners never judge.** They record whether each step could be performed, plus evidence.
+- **The oracle sees evidence, not stories.** Runner notes are withheld from it; `verdict_set` refuses verdicts without evidence from the assertion's steps.
+- **Every lease is isolated.** Each spec × platform gets its own browser process; no cookies, storage or pages are shared (tested).
+- **Everything is traceable.** Driver calls go through qa-core's gateway: traced per step, URL-guarded against an allowlist, passwords masked in traces.
+
+Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Requirements
 
@@ -11,11 +114,16 @@ Multi-agent QA plugin for Claude Code. One platform-agnostic test spec runs on *
 
 On the first run paritest installs its pinned browser driver (`@playwright/mcp`) into the plugin's data folder, and **downloads the browsers a profile needs** (Playwright Chromium for `web:pixel-chrome`, WebKit for `web:iphone-webkit`, ~60-150 MB each) into the shared Playwright cache. Later runs reuse them. Run `/paritest:doctor` to see what is installed.
 
+**Honest note on the iPhone profile:** it is WebKit with an iPhone viewport, user agent and touch input. That catches most Safari engine bugs and small-screen layout bugs, but it is not real iOS Safari. Real iOS simulators are on the roadmap.
+
+Navigation is limited to the plugin's allowed hosts (default `localhost`, `127.0.0.1`; set `allowed_hosts` in the plugin options). paritest never uses real payment methods.
+
 ## Roadmap
 
-- **v0.1** — zero-setup web parity (desktop Chrome, iPhone-sized WebKit, Pixel-sized Chrome), evidence-based oracle, HTML parity report, demo app
-- **v0.2** — native Android (emulator / USB device)
-- **v0.3** — iOS simulator on CI (macOS runner), replay export to Playwright / Maestro
+- **v0.1** — web profiles in parallel, evidence-based oracle, parity diff, HTML parity report, demo app
+- **v0.2** — native Android (emulator / USB device) through the same gateway
+- **v0.3** — triage, replay export to Playwright / Maestro for cheap LLM-free regression runs
+- **v0.4** — iOS simulator on CI (macOS runner), results imported into the same parity report
 
 ## License
 

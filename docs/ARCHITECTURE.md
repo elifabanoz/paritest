@@ -254,15 +254,17 @@ runner ajanı ──driver_call(leaseId, tool, args)──▶ qa-core
 - `evidence_attach(runId, specId, platform, stepId, kind, path | inlineText)`: dosyayı run klasörüne kopyalar, hash'ler ve `evidenceId` döner. `path` yalnızca proje klasörünün içinden kabul edilir.
 - `observe(runId, specId, platform, stepId, key, rawValue, evidenceId)`: spec'in `observe` alanındaki değerleri kaydeder ve normalize eder (fiyat, tarih, boşluk, büyük/küçük harf, yerel ayar).
 
-**Karar (oracle ve analist kullanır)**
-- `verdict_set(..., verdict, confidence, reasoning, evidenceIds[])`: **`evidenceIds` boşsa reddedilir.** Kanıtsız `pass` verilemez.
-- `parity_diff(runId, specId?)`: adımları step id'ye göre hizalar, observation ve status farklarını çıkarır, spec'teki `expected_differences` kurallarını uygular.
-- `diff_annotate(diffId, expected, note)`
+**Karar (oracle ve analist kullanır)** — M3'te uygulandı
+- `evidence_list(runId, specId, platform, stepIds?)`: oracle'ın tek bilgi kaynağı. Adım durumları, gözlemler ve kanıtlar (metin kanıtı satır içi, ekran görüntüsü mutlak yol ile) döner; **runner notları bilerek verilmez**.
+- `verdict_set(..., verdict, confidence, reasoning, evidenceIds[])`: **`evidenceIds` boşsa reddedilir.** Kanıtsız `pass` verilemez. Kanıtların aynı target'a ait olması ve en az birinin assertion'ın `evidence_from` adımlarından gelmesi zorunludur. Aynı assertion yeniden değerlendirilirse karar güncellenir.
+- `parity_diff(runId, specId?)`: adımları step id'ye göre hizalar, normalize edilmiş observation ve adım durumu farklarını çıkarır, spec'teki `expected_differences` kurallarını uygular. Kurallar: `may_differ`, `may_be_absent`, `same_currency`, `same_currency_and_tier` (para birimi ve dönem aynı, tutar farklı olabilir), `case_insensitive`, `whitespace_insensitive`. Kuralın `platforms` kapsamı dışındaki platformlar kendi aralarında aynı olmalıdır; çıplak `web` bütün web profillerini kapsar. Farklar deterministik id'lerle (`df_` + hash(run, spec, key)) saklanır; yeniden hesaplamada analist notları korunur, kaybolan farklar silinir. Her fark rapor için tek cümlelik bir açıklama taşır.
+- `diff_annotate(diffId, expected, note)`: analistin kararı spec kuralını o fark için geçersiz kılar.
+- **Gözlem tipi `visibility`** (M3): `visible` / `clipped` (çizilmiş ama sayfa genişliğine sığmıyor) / `hidden` / `absent`. `presence` yalnızca var/yok'a bakar; mobilde taşan bir kontrolü `visibility` yakalar.
 
 **Triage, flake, rapor, export, import**
 - `flake_score(specId, platform, stepId?)`
 - `finding_create(...)`
-- `report_render(runId, format: md | html | junit)`
+- `report_render(runId, format: md | html)` (junit M4'te): **html** tek dosyadır; ekran görüntüleri gömülüdür. Satırlar adımlar, sütunlar platformlar, hücreler o adımın `after` ekran görüntüsü (dikey telefon görüntüleri üstten kırpılır, tıklayınca tamamı açılır). Gerçek bir farkın olduğu hücre kırmızı çerçeve ve tek cümlelik açıklama alır. Çerçeve, değeri **bozulmuş** platformlara gider (absent < hidden < clipped < değer): hata çoğunluktaysa da (iki telefonda taşan buton) doğru hücreler işaretlenir; saf değer farkında azınlık işaretlenir. Uygulamadan gelen her metin HTML-escape edilir.
 - `replay_export(runId, specId, platform)`: `trace.jsonl` ve spec'ten Playwright `.spec.ts` ya da Maestro `.yaml` üretir.
 - `run_import(runId, platform, reportPath, format: maestro | junit | playwright-json)`: **CI'da koşan iOS (veya başka platform) sonuçlarını aynı run'a ekler.** iOS'un parity diff'e girebilmesinin yolu budur.
 
@@ -532,6 +534,12 @@ try {
 
 
 Dynamic workflows açık olmayan kullanıcılar için `/paritest:qa` skill'i aynı fazları subagent'larla sırayla yürütür. Workflow varsa paralel ve hızlı, yoksa sıralı ama çalışır.
+
+### Demo (`/paritest:demo`)
+
+Marketplace kurulumunda yalnızca `plugins/paritest` kopyalandığı için demo uygulama plugin'in içinde gelir: `demo/web` (Expo statik web export'u, ~420 KB) ve `demo/specs` (`examples/specs`'in kopyası; bir test aynı olduklarını doğrular). `tools/build-demo.mjs` (repo kökünde, plugin'e girmez) ikisini yeniden üretir. `scripts/serve-demo.mjs` bağımlılıksız, yalnızca `127.0.0.1`'e bağlanan, klasör dışına çıkmayan ve 30 dakika sonra kendini kapatan bir SPA sunucusudur. qa-core spec dosyası okurken proje klasörünün yanında yalnızca `<plugin>/demo/specs` klasörünü kabul eder (`PARITEST_PLUGIN_ROOT`).
+
+Demo uygulamada üç bilinçli hata vardır (WebKit'te `"2026-12-06 09:00:00 UTC"` biçimli tarihin "Invalid Date" olması, 400 px kırılım noktasıyla iPhone'da kaybolan yıllık fiyat, telefonlarda ekrandan taşan Restore butonu) ve spec'te beklenen olarak bildirilmiş iki fark (yalnızca masaüstü banner'ı, "Click/Tap" ipucu).
 
 ### Skill'ler (giriş noktaları)
 
