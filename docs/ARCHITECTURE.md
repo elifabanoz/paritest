@@ -143,8 +143,9 @@ paritest/                              # repo kökü = marketplace
         "PARITEST_PROJECT_DIR": "${CLAUDE_PROJECT_DIR}",
         "PARITEST_PLUGIN_DATA": "${CLAUDE_PLUGIN_DATA}",
         "PARITEST_ALLOWED_HOSTS": "${user_config.allowed_hosts}",
-        "PARITEST_WEB_DRIVER": "npx -y @playwright/mcp@<PIN> --isolated --headless",
-        "PARITEST_MOBILE_DRIVER": "npx -y @mobilenext/mobile-mcp@<PIN>"
+        "PARITEST_WEB_DRIVER": "@playwright/mcp@0.0.86",
+        "PARITEST_MOBILE_DRIVER": "@mobilenext/mobile-mcp@1.0.20",
+        "MOBILEMCP_DISABLE_TELEMETRY": "1"
       }
     }
   }
@@ -152,14 +153,25 @@ paritest/                              # repo kökü = marketplace
 ```
 
 - Plugin'in `.mcp.json` dosyasında **yalnızca qa-core** yer alır. Sürücü MCP'leri qa-core'un alt süreçleri olarak çalışır (§5.0). İsteyen kullanıcı Playwright MCP'yi elle denemek için ayrıca kendi ayarlarına ekleyebilir, ama runner'lar onu kullanmaz.
-- Sürücü sürümleri `@latest` olmamalı, **sabitlenmeli** (pin). Sürücünün tool adları değişirse runner'lar bozulur.
-- Plugin'e ait MCP tool'larının adları `mcp__plugin_paritest_<server>__<tool>` biçiminde olur, ör. `mcp__plugin_paritest_qa-core__step_record`. Bu adlar ajanların `tools:` listesinde, hook matcher'larında ve izin kurallarında aynen kullanılır.
+- Sürücü sürümleri `@latest` olmamalı, **sabitlenmeli** (pin). Sürücünün tool adları değişirse runner'lar bozulur. Env'de yalnızca paket spesifikasyonu durur; komut satırını qa-core kurar: Windows'ta `npx.cmd`, diğerlerinde `npx`, ardından `-y <paket>` ve sürücüye özel bayraklar (Playwright için `--isolated --headless`, profile göre `--browser` / `--device`).
+- `${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_DATA}` ve `${CLAUDE_PROJECT_DIR}` plugin `.mcp.json` dosyasında `command`, `args` ve `env` içinde çözülür ve sunucu sürecine ayrıca env değişkeni olarak da verilir (doğrulandı). Stdio sunucusunun çalışma klasörü (cwd) dokümante edilmemiştir; qa-core proje klasörünü `PARITEST_PROJECT_DIR` → `CLAUDE_PROJECT_DIR` → `process.cwd()` sırasıyla çözer ve hangisini kullandığını stderr'e loglar.
+- `multiple: true` olan bir `userConfig` değerinin (`allowed_hosts`) env değişkenine hangi biçimde (JSON dizisi mi, virgüllü mü) yazıldığı dokümante edilmemiştir. qa-core ikisini de kabul eder; gerçek biçim M1'de ölçülür.
+- `mobile-mcp` telemetrisi (PostHog) varsayılan olarak açıktır; `MOBILEMCP_DISABLE_TELEMETRY=1` ile kapatılır.
+- Plugin'e ait MCP tool'larının adları `mcp__plugin_paritest_<server>__<tool>` biçiminde olur, ör. `mcp__plugin_paritest_qa-core__step_record` (`A-Z a-z 0-9 _ -` dışındaki karakterler `_` olur). Bu adlar ajanların `tools:` listesinde, hook matcher'larında ve izin kurallarında aynen kullanılır. `userConfig` alanlarında `type`, `title` ve `description` zorunludur.
 
 ---
 
 ## 5. qa-core MCP sunucusu
 
-**Teknoloji:** TypeScript, `@modelcontextprotocol/sdk`, `better-sqlite3`, `zod`, `yaml`, `ajv`. Dağıtım için esbuild ile tek dosyalık bir bundle commit'lenir, kullanıcı tarafında build adımı olmaz.
+**Teknoloji:** TypeScript, `@modelcontextprotocol/sdk`, Node'un yerleşik `node:sqlite` modülü, `zod`, `yaml`, `ajv`. Dağıtım için esbuild ile tek dosyalık bir bundle commit'lenir, kullanıcı tarafında build adımı olmaz.
+
+**Neden `node:sqlite`, `better-sqlite3` değil:** `better-sqlite3` native (`.node`) bir modüldür. Tek dosyaya bundle'lanamaz ve kullanıcının Node sürümüne ve işletim sistemine göre derlenmiş bir binary ister. `node:sqlite` Node'a gömülüdür, native bağımlılık yoktur.
+
+- **Gereksinim:** Node `>=22.13` (`node:sqlite` bu sürümden itibaren bayraksız). `package.json` içinde `engines` ile belirtilir; `doctor` Node sürümünü kontrol eder ve eskiyse yükseltme komutu gösterir. qa-core da açılışta kontrol eder ve net bir hatayla çıkar.
+- **Deneysel uyarı:** Node 22'de `node:sqlite` yüklenince `ExperimentalWarning` basılır. qa-core yalnızca bu uyarıyı (tipi `ExperimentalWarning` ve mesajı SQLite olan) susturur; diğer uyarılara dokunmaz. Bunun için modül, filtre kurulduktan sonra tembel olarak yüklenir.
+- **Eşzamanlılık:** Bağlantı açılırken `journal_mode=WAL`, `busy_timeout=5000`, `foreign_keys=ON` ayarlanır. Yazma işlemleri `BEGIN IMMEDIATE` transaction'ları içinde yapılır; paralel runner'lar aynı anda yazabilir.
+- **Repository katmanı:** Tool'lar SQL görmez. `db/driver.ts` küçük bir `SqlDatabase` arayüzü sunar (`exec`, `run`, `get`, `all`, `transaction`), `db/repositories.ts` bunun üstünde çalışır. SQLite sürücüsü değişirse yalnızca `driver.ts` değişir.
+- **Şema sürümü:** Migration'lar `PRAGMA user_version` ile izlenir.
 
 **Depolama:** Projenin altındaki `.paritest/` klasörü. `.gitignore`'a eklenmesi önerilir.
 
@@ -194,6 +206,7 @@ runner ajanı ──driver_call(leaseId, tool, args)──▶ qa-core
   - **İzleme:** Her çağrıyı `trace.jsonl` dosyasına `leaseId`, `specId` ve `stepId` ile kaydeder. Bu yüzden ayrı bir trace hook'una gerek kalmaz. Paralel run'larda hangi çağrının kime ait olduğu da karışmaz.
   - **Güvenlik:** Navigasyon çağrılarında hedef URL'yi `allowedHosts` listesine göre kontrol eder ve liste dışındaysa çağrıyı reddeder.
   - **Kanıt:** Ekran görüntüsü ya da snapshot döndüren çağrılarda sonucu otomatik olarak `evidence` tablosuna ekler.
+- **Cihaz sabitleme:** Pinlenen `mobile-mcp@1.0.20` sürümünde cihaz global bir durum değildir; her tool çağrısı zorunlu bir `device` parametresi alır. Gateway bu parametreyi lease'in `deviceId`'si ile **üzerine yazar**, böylece runner yanlışlıkla başka bir cihazı süremez. Lease başına ayrı süreç yine de korunur (izolasyon, çökme sınırı, trace eşlemesi).
 - **Karşılığı:** Runner, sürücü tool'larını tipli MCP tool'ları olarak değil, genel bir `driver_call` üzerinden kullanır. Bu bir miktar ergonomi kaybıdır. `driver_tools` çıktısı ve `platform-quirks` skill'indeki "sık kullanılan çağrılar" tablosu bunu telafi eder.
 
 ### 5.1 Veri modeli (SQLite)
@@ -201,13 +214,13 @@ runner ajanı ──driver_call(leaseId, tool, args)──▶ qa-core
 | Tablo | Alanlar (özet) |
 |---|---|
 | `specs` | id, title, version, hash, yaml, tags, updated_at |
-| `runs` | id, created_at, mode (`agentic` / `replay` / `explore`), status, spec_ids, platforms |
-| `leases` | device_id, platform, run_id, acquired_at, expires_at |
+| `runs` | id, created_at, mode (`agentic` / `replay` / `explore`), status (`created` / `running` / `finished` / `error`), spec_ids, platforms, finished_at |
+| `leases` | id, device_id, platform, run_id, acquired_at, expires_at, released_at. **Mutex DB seviyesinde:** `released_at IS NULL` olan satırlarda `device_id` üzerinde kısmi unique index |
 | `targets` | run_id, spec_id, platform, device_id, status (`queued` / `running` / `completed` / `blocked` / `error`) |
 | `steps` | run_id, spec_id, platform, step_id, attempt, action, status, started_at, duration_ms, note |
 | `evidence` | id, run_id, spec_id, platform, step_id, kind (`screenshot` / `a11y_tree` / `console` / `network` / `logcat` / `video` / `observation`), path, sha256, meta |
 | `observations` | run_id, spec_id, platform, step_id, key, raw_value, normalized_value, evidence_id |
-| `verdicts` | run_id, spec_id, platform, assertion_id, verdict (`pass` / `fail` / `inconclusive`), confidence, reasoning, evidence_ids |
+| `verdicts` | run_id, spec_id, platform, assertion_id, verdict (`pass` / `fail` / `inconclusive`), confidence, reasoning, evidence_ids. **`CHECK (json_array_length(evidence_ids) > 0)`**: kanıtsız verdict DB seviyesinde de yazılamaz |
 | `diffs` | run_id, spec_id, key, values_by_platform (json), kind, expected (bool), analyst_note |
 | `findings` | id, run_id, category, severity, title, body_md, linked_verdicts, linked_diffs |
 | `flake_history` | spec_id, platform, step_id, run_id, outcome |
@@ -330,7 +343,10 @@ parity:
 
 ## 7. Ajanlar
 
-Plugin ajanlarında desteklenen frontmatter alanları: `name`, `description`, `model`, `effort`, `maxTurns`, `tools`, `disallowedTools`, `skills`, `memory`, `background`, `omitClaudeMd`, `isolation`, `color`. **`hooks`, `mcpServers` ve `permissionMode` ajan dosyasında yok sayılır.** Bunlar plugin seviyesinde tanımlanmalı.
+Plugin ajanlarında desteklenen frontmatter alanları: `name`, `description`, `model`, `effort`, `maxTurns`, `autoCompactWindow`, `tools`, `disallowedTools`, `skills`, `memory`, `background`, `omitClaudeMd`, `isolation`, `color`. **`hooks`, `mcpServers`, `permissionMode` ve `initialPrompt` plugin ajanlarında yok sayılır.** Bunlar plugin seviyesinde tanımlanmalı.
+
+- **Adlandırma:** Alt klasörler desteklenir ve klasör adı namespace'e girer: `agents/runners/android.md` → `paritest:runners:android`. Frontmatter'daki `name` yalnızca son segmenti belirler ve `:` içeremez. Dokümanlardan biri `name`'i zorunlu sayar, diğeri dosya adına düşer; bu yüzden her ajan dosyasında `name` açıkça yazılır.
+- **`tools:` ve joker karakter:** `mcp__<server>__*` biçimi desteklenir (ör. `mcp__plugin_paritest_qa-core__*`). Yine de en az yetki ilkesi için ajanlarda tool'lar tek tek listelenir.
 
 | Ajan | Model | Görev | Erişebildiği araçlar | Çıktı (schema) |
 |---|---|---|---|---|
@@ -382,13 +398,18 @@ Runner'lar yalnızca qa-core tool'larını gördüğü için `tools:` listesi k�
 
 ## 8. Orkestrasyon: workflows
 
-Workflow'lar, plugin'in `workflows/` klasöründeki JS script'leridir. `agent()`, `pipeline()`, `parallel()`, `phase()`, `log()` fonksiyonları ve `args` global'i kullanılabilir. Bilinmesi gereken kısıtlar:
+Workflow'lar, plugin'in `workflows/` klasöründeki JS script'leridir (plugin formatı bu klasörü destekler; `plugin.json`'daki `workflows` alanı varsayılan taramanın yerini alır). `meta.name` değeri `run` olan script `/paritest:run` olarak çalışır. `agent()`, `pipeline()`, `parallel()`, `phase()`, `log()`, `workflow()` fonksiyonları ve `args`, `budget` global'leri kullanılabilir.
+
+**`agent(prompt, opts)` seçenekleri (doğrulandı):** `label`, `phase`, `schema`, `model`, `effort`, `isolation: 'worktree'`, `agentType`. Plugin ajanı `agentType: 'paritest:runners:web'` ile seçilir (Agent tool'uyla aynı kayıt). `schema` verilirse dönüş doğrulanmış bir nesnedir; ajan atlanır ya da ölürse `null` döner. `pipeline(items, ...stages)` stage'leri `(prevResult, originalItem, index)` alır, async fonksiyon kabul eder ve aşamalar arasında bariyer yoktur. Pipeline içinde global `phase()` yerine `opts.phase` kullanılır.
+
+Bilinmesi gereken kısıtlar:
 
 - Çalışma sırasında kullanıcıdan girdi alınamaz.
-- Script'in kendisi dosya sistemine ya da shell'e erişemez. Bu işleri ajanlar yapar.
-- `import()` kullanılamaz.
-- `Date.now()` ve `Math.random()` hata fırlatır.
-- Varsayılan olarak en fazla 16 eşzamanlı ajan ve run başına en fazla 1000 ajan çalışabilir.
+- Script düz JavaScript'tir (TypeScript değil). Dosya sistemine, shell'e ve Node.js API'lerine erişemez. Bu işleri ajanlar yapar.
+- `Date.now()`, `Math.random()` ve argümansız `new Date()` hata fırlatır (resume'u bozarlar).
+- `meta` saf bir literal olmalıdır; `meta.phases` başlıkları `phase()` çağrılarıyla birebir eşleşir.
+- Eşzamanlı ajan sayısı `min(16, CPU sayısı - 2)` ile sınırlıdır, fazlası kuyrukta bekler. Workflow başına en fazla 1000 ajan, `parallel()`/`pipeline()` başına en fazla 4096 öğe.
+- İzin kuralı olarak `Workflow` (hepsi) ve `Workflow(<name>)` dokümante edilmiştir. Plugin workflow'ları için namespace'li biçimin (`Workflow(paritest:run)`) geçerliliği dokümante edilmemiştir; M2'de denenip buraya işlenecek.
 
 Bu yüzden zaman damgası ya da id gibi değerler ya `args` üzerinden gelir ya da qa-core'dan (coordinator ajanı aracılığıyla) alınır.
 
@@ -396,10 +417,13 @@ Bu yüzden zaman damgası ya da id gibi değerler ya `args` üzerinden gelir ya 
 
 
 ```javascript
-// Not: agent() seçenek adları (agentType, label, schema) şematiktir; gerçek API'ye göre uyarlanır.
 export const meta = {
   name: 'run',
   description: 'Run paritest specs on web/Android/iOS in parallel, verify with an independent oracle, diff across platforms, triage failures, render a report',
+  phases: [
+    { title: 'Plan' }, { title: 'Setup' }, { title: 'Execute' }, { title: 'Verify' },
+    { title: 'Parity' }, { title: 'Triage' }, { title: 'Report' },
+  ],
 }
 
 const platforms = args?.platforms ?? ['web', 'android']
@@ -436,7 +460,7 @@ try {
     for (const specId of specIds) {
       out.push(await agent(
         `runId=${setup.runId} specId=${specId} leaseId=${lease.leaseId}. Execute the spec through driver_call and record everything in qa-core.`,
-        { agentType: A(`runners:${lease.platform}`), label: `${lease.platform}:${specId}`, schema: runnerSchema }))
+        { agentType: A(`runners:${lease.platform}`), label: `${lease.platform}:${specId}`, phase: 'Execute', schema: runnerSchema }))
     }
     return out
   })
@@ -446,7 +470,7 @@ try {
   const pairs = specIds.flatMap(s => setup.leases.map(l => ({ specId: s, platform: l.platform })))
   await pipeline(pairs, p => agent(
     `runId=${setup.runId} specId=${p.specId} platform=${p.platform}. Judge every assertion strictly from evidence; set verdicts via verdict_set.`,
-    { agentType: A('oracle'), label: `verify ${p.platform}:${p.specId}`,
+    { agentType: A('oracle'), label: `verify ${p.platform}:${p.specId}`, phase: 'Verify',
       schema: { type: 'object', required: ['verdicts'], properties: { verdicts: { type: 'array' } } } }))
 
   // 5) PARITY (en az 2 platform varsa)
@@ -454,7 +478,7 @@ try {
   if (setup.leases.length > 1) {
     await pipeline(specIds, s => agent(
       `runId=${setup.runId} specId=${s}. Call parity_diff, separate real defects from expected platform differences, annotate each diff.`,
-      { agentType: A('parity-analyst'), label: `parity ${s}` }))
+      { agentType: A('parity-analyst'), label: `parity ${s}`, phase: 'Parity' }))
   }
 
   // 6) TRIAGE: yalnızca fail / blocked / gerçek diff olanlar
@@ -463,7 +487,7 @@ try {
     { agentType: A('coordinator'), schema: { type: 'object', required: ['items'], properties: { items: { type: 'array' } } } })
   await pipeline(failures.items, f => agent(
     `runId=${setup.runId}. Triage this item: ${JSON.stringify(f)}. If plausibly flaky, re-run the exported replay once before deciding. Create a finding.`,
-    { agentType: A('triage'), label: `triage ${f.id ?? ''}` }))
+    { agentType: A('triage'), label: `triage ${f.id ?? ''}`, phase: 'Triage' }))
 } finally {
   // 7) REPORT + cihaz iadesi: hata olsa da çalışır
   phase('Report')
@@ -512,7 +536,8 @@ Dynamic workflows açık olmayan kullanıcılar için `/paritest:qa` skill'i ayn
 - **`doctor.mjs --quiet`:** Yalnızca eksik bir şey varsa tek satırlık uyarı basar.
 - **`notify-fail.mjs`** (opsiyonel): `fail` verdict'lerinde terminale kısa bir bildirim düşer.
 - **İzleme ve host guard hook olarak yazılmaz, driver gateway'in içinde yapılır (§5.0).** Hook'larla yapılsaydı, paralel çalışan runner'ların çağrılarını doğru run'a eşlemek için tek bir `active-run` dosyasına güvenmek gerekirdi ve iki run aynı anda koşunca kayıtlar karışırdı.
-- Hook'ların komut ve argümanlarında `${user_config.*}` yalnızca exec form'da (`args`) kullanılabilir. Shell form'da kullanılamaz.
+- Hook'ların komut ve argümanlarında `${user_config.*}` yalnızca exec form'da (`args`) kullanılabilir. Shell form'da kullanılamaz, kullanılırsa hook hata verip çalışmaz. Hook süreçleri değerleri ayrıca `CLAUDE_PLUGIN_OPTION_<KEY>` env değişkeninden okuyabilir.
+- **Windows:** Exec form'da `command` gerçek bir çalıştırılabilir dosyaya (`.exe`) çözülmelidir; `npx`/`.cmd` shim'leri shell olmadan başlatılamaz. Bu yüzden hook'lar her zaman `"command": "node"` ve doğrudan script yolu kullanır.
 
 ---
 
@@ -559,6 +584,6 @@ macOS runner dakikaları public repoda ücretsiz, private repoda pahalı. Bu yü
 - Runner'lar `sonnet` ve `maxTurns` limitiyle çalışır. Karar veren ajanlar (oracle, parity, triage) `opus`, coordinator `haiku` kullanır.
 - CI'da varsayılan `regress` modu. Agentic mod yalnızca yeni spec ilk kez çalışırken ya da replay kırıldığında devreye girer.
 - Workflow boyut yönergesi `medium` önerilir. Run başına ajan sayısı `budgets.maxAgentsPerRun` ile sınırlanır, coordinator bunu uygular.
-- Uzun koşular sırasında izin penceresi çıkmaması için README'de önerilen allow kuralları verilir: plugin'in MCP tool'ları ve `Workflow(paritest:run)`.
+- Uzun koşular sırasında izin penceresi çıkmaması için README'de önerilen allow kuralları verilir: plugin'in MCP tool'ları (`mcp__plugin_paritest_qa-core__*`) ve workflow izni (`Workflow(paritest:run)` biçimi doğrulanana kadar `Workflow`, bkz. §8).
 
 ---
