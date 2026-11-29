@@ -41,7 +41,7 @@ function templated(value: string): string {
   return value.replace(/\{\{\s*web\.baseUrl\s*\}\}/g, '${BASE_URL}').replace(/\{\{\s*run_id\s*\}\}/g, '${RUN_ID}');
 }
 
-function stepCommands(step: Step, clearState: boolean): unknown[] {
+function stepCommands(step: Step, clearState: boolean, platform: 'android' | 'ios'): unknown[] {
   const action = step.action ?? (step.value !== undefined && step.target ? 'type' : step.target ? 'tap' : step.observe ? 'read' : 'wait');
   const sel = step.target ? maestroSelector(step.target) : undefined;
   switch (action) {
@@ -52,7 +52,8 @@ function stepCommands(step: Step, clearState: boolean): unknown[] {
     case 'tap':
       return sel ? [{ tapOn: sel }] : [];
     case 'type':
-      return sel ? [{ tapOn: sel }, { inputText: templated(step.value ?? '') }, 'hideKeyboard'] : [];
+      // hideKeyboard is unreliable on iOS (it fails on React Native screens), so only Android gets it.
+      return sel ? [{ tapOn: sel }, { inputText: templated(step.value ?? '') }, ...(platform === 'android' ? ['hideKeyboard'] : [])] : [];
     case 'back':
       return ['back'];
     case 'scroll':
@@ -79,7 +80,7 @@ export function compileMaestro(spec: Spec, options: MaestroOptions): string {
     const override = step.platform_overrides?.[options.platform ?? 'android'];
     if (override?.skip) continue;
     const effective: Step = { ...step, ...(override?.target ? { target: override.target } : {}) };
-    const body = [...stepCommands(effective, clearState), ...(step.expect ?? []).flatMap(expectationCommands), { takeScreenshot: `paritest-after-${step.id}` }];
+    const body = [...stepCommands(effective, clearState, options.platform ?? 'android'), ...(step.expect ?? []).flatMap(expectationCommands), { takeScreenshot: `paritest-after-${step.id}` }];
     if (step.on_fail === 'continue') {
       // optional: a failing command is reported but does not stop the flow
       for (const c of body) commands.push(typeof c === 'string' ? { [c]: { optional: true } } : Object.fromEntries(Object.entries(c as object).map(([k, v]) => [k, typeof v === 'object' && v !== null ? { ...v, optional: true } : v])));
@@ -92,6 +93,8 @@ export function compileMaestro(spec: Spec, options: MaestroOptions): string {
     `# spec ${spec.id} v${spec.version}${options.source?.hash ? ` (${options.source.hash.slice(0, 12)})` : ''}${options.source?.runId ? `, exported from ${options.source.runId}` : ''}`,
     '# Observed values are not replayed on mobile; steps are tracked through the paritest-after-<step> screenshots.',
   ].join('\n');
-  const config = stringify({ appId: options.appId, name: `${spec.id}: ${spec.title}` }).trimEnd();
+  // Maestro names its output folders after the flow; keep the name free of characters such as ':'
+  // that artifact stores and Windows reject.
+  const config = stringify({ appId: options.appId, name: spec.id }).trimEnd();
   return `${header}\n${config}\n---\n${stringify(commands, { lineWidth: 0 })}`;
 }

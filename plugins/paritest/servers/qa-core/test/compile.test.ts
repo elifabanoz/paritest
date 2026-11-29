@@ -51,7 +51,10 @@ describe('compileMaestro', () => {
     expect(flow).toMatchSnapshot();
     const { parseAllDocuments } = await import('yaml');
     const [config, commands] = parseAllDocuments(flow).map((d) => d.toJS());
-    expect(config).toEqual({ appId: 'com.paritest.demo', name: 'login-valid-credentials: Log in with valid credentials' });
+    expect(config).toEqual({ appId: 'com.paritest.demo', name: 'login-valid-credentials' });
+    const ios = compileMaestro(example('login.yaml'), { appId: 'com.paritest.demo', platform: 'ios' });
+    expect(ios).not.toContain('hideKeyboard');
+    expect(flow).toContain('hideKeyboard');
     expect(commands[0]).toEqual({ launchApp: { clearState: true } });
     expect((commands as unknown[]).filter((c) => typeof c === 'object' && c !== null && 'takeScreenshot' in c)).toHaveLength(5);
     expect(regexLiteral('$4.99 / month')).toBe('\\$4\\.99 / month');

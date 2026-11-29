@@ -28,9 +28,9 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 75
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
@@ -86,10 +86,12 @@ jobs:
             # Depending on the Maestro version, takeScreenshot writes to the working directory.
             mv paritest-after-*.png "results/$id/" 2>/dev/null || true
           done
+          # Maestro's debug folders can contain ':' which artifact uploads reject.
+          node -e 'const fs=require("fs"),p=require("path");(function w(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){let f=p.join(d,e.name);if(e.name.includes(":")){const n=p.join(d,e.name.replace(/:/g,"_"));fs.renameSync(f,n);f=n}if(e.isDirectory())w(f)}})("results")'
           ls -R results | head -50
           echo "replay status $status (failures are results, not CI errors)"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: paritest-ios-results

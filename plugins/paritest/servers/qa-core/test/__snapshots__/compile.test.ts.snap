@@ -5,7 +5,7 @@ exports[`compileMaestro > compiles the login example to a Maestro flow (snapshot
 # spec login-valid-credentials v1
 # Observed values are not replayed on mobile; steps are tracked through the paritest-after-<step> screenshots.
 appId: com.paritest.demo
-name: "login-valid-credentials: Log in with valid credentials"
+name: login-valid-credentials
 ---
 - launchApp:
     clearState: true
