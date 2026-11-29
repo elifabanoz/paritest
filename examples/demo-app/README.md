@@ -26,6 +26,10 @@ npm run typecheck
 
 Native identifiers: Android package and iOS bundle id are both `com.paritest.demo`.
 
+### Android without a local build
+
+The [`demo-android-apk`](../../.github/workflows/demo-android-apk.yml) workflow builds a standalone release APK (JS bundled; x86_64 for emulators, arm64 for phones). Download the `paritest-demo-android-apk` artifact from its latest run and install it: `adb install -r app-release.apk`. The package is `com.paritest.demo`.
+
 ## Credentials
 
 | Email            | Password      |
