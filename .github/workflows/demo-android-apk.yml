@@ -1,0 +1,48 @@
+name: demo-android-apk
+
+# Builds the demo app as a standalone Android release APK (JS bundled, debug-signed, x86_64 and
+# arm64) for emulators and devices. Install it with `adb install -r app-release.apk` to run paritest
+# on native Android without a local Gradle build.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - examples/demo-app/**
+      - .github/workflows/demo-android-apk.yml
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: examples/demo-app/package-lock.json
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install dependencies and generate the Android project
+        working-directory: examples/demo-app
+        run: |
+          npm ci
+          npx expo prebuild --platform android --no-install
+
+      - name: Build the release APK
+        working-directory: examples/demo-app/android
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=x86_64,arm64-v8a --no-daemon
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: paritest-demo-android-apk
+          path: examples/demo-app/android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 30
