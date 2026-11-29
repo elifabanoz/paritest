@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // paritest environment check. `--quiet` prints only blocking problems (used by the SessionStart hook).
 // Plain Node, no dependencies, so it runs even when qa-core cannot start.
-import { existsSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -99,7 +100,53 @@ function chromeCheck() {
       };
 }
 
-const checks = [nodeCheck(), driverCheck(), chromeCheck(), ...playwrightBrowserChecks()];
+function androidSdk() {
+  const home = os.homedir();
+  const candidates = [
+    env.ANDROID_HOME,
+    env.ANDROID_SDK_ROOT,
+    win ? path.join(env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local'), 'Android', 'Sdk') : undefined,
+    process.platform === 'darwin' ? path.join(home, 'Library', 'Android', 'sdk') : path.join(home, 'Android', 'Sdk'),
+  ].filter(Boolean);
+  return candidates.find((c) => existsSync(path.join(c, 'platform-tools')));
+}
+
+/** Android is optional: problems here are warnings, never failures. */
+function androidChecks() {
+  const sdk = androidSdk();
+  if (!sdk) {
+    return [{ name: 'Android SDK', level: 'warn', detail: 'not found (only needed for the android platform)', fix: 'install Android Studio, or set ANDROID_HOME to your SDK folder' }];
+  }
+  const out = [{ name: 'Android SDK', level: 'ok', detail: sdk }];
+  const adb = path.join(sdk, 'platform-tools', win ? 'adb.exe' : 'adb');
+  let devices = [];
+  try {
+    devices = execFileSync(adb, ['devices'], { encoding: 'utf8', timeout: 10000, windowsHide: true })
+      .split(/\r?\n/).slice(1).map((l) => l.trim().split(/\s+/)).filter((p) => p[1] === 'device').map((p) => p[0]);
+  } catch {
+    out.push({ name: 'adb', level: 'warn', detail: `could not run ${adb}`, fix: 'install "Android SDK Platform-Tools" with the SDK manager' });
+    return out;
+  }
+  let avds = [];
+  try {
+    avds = readdirSync(path.join(env.ANDROID_AVD_HOME ?? path.join(os.homedir(), '.android', 'avd'))).filter((n) => n.endsWith('.ini')).map((n) => n.slice(0, -4));
+  } catch {
+    // no AVD folder
+  }
+  out.push(
+    devices.length
+      ? { name: 'Android devices', level: 'ok', detail: devices.join(', ') }
+      : {
+          name: 'Android devices',
+          level: 'warn',
+          detail: `none attached${avds.length ? `; emulators available: ${avds.join(', ')}` : ''}`,
+          fix: avds.length ? `"${path.join(sdk, 'emulator', win ? 'emulator.exe' : 'emulator')}" -avd ${avds[0]}` : 'create an emulator in Android Studio (Device Manager) or connect a phone with USB debugging',
+        },
+  );
+  return out;
+}
+
+const checks = [nodeCheck(), driverCheck(), chromeCheck(), ...playwrightBrowserChecks(), ...androidChecks()];
 const fails = checks.filter((c) => c.level === 'fail');
 const warns = checks.filter((c) => c.level === 'warn');
 
@@ -112,7 +159,7 @@ if (quiet) {
     console.log(`  ${tag[c.level]} ${c.name}: ${c.detail}`);
     if (c.fix) console.log(`       fix: ${c.fix}`);
   }
-  console.log(fails.length ? `\n${fails.length} problem(s) found.` : warns.length ? `\nReady; ${warns.length} item(s) will be downloaded on first use.` : '\nAll checks passed.');
+  console.log(fails.length ? `\n${fails.length} problem(s) found.` : warns.length ? `\nReady, with ${warns.length} warning(s) above.` : '\nAll checks passed.');
 }
 // Exit 0 in quiet mode so a SessionStart hook never blocks the session.
 process.exit(!quiet && fails.length ? 1 : 0);

@@ -11,20 +11,25 @@ export const meta = {
   ],
 }
 
-// args: { specs: string[] (spec file paths or saved ids), platforms?: string[], baseUrl: string, maxParallel?: number }
+// args: { specs: string[] (spec file paths or saved ids), platforms?: string[], baseUrl?: string,
+//         appIds?: { android?: string }, maxParallel?: number }
 const A = (name) => `paritest:${name}`
 const specs = Array.isArray(args?.specs) ? args.specs : []
 const platforms = Array.isArray(args?.platforms) && args.platforms.length ? args.platforms : ['web']
 const baseUrl = typeof args?.baseUrl === 'string' ? args.baseUrl : ''
+const androidApp = typeof args?.appIds?.android === 'string' ? args.appIds.android : ''
+const base = (p) => p.split(':')[0]
+const hasWeb = platforms.some((p) => base(p) === 'web')
+const hasAndroid = platforms.some((p) => base(p) === 'android')
 // Each browser holds ~0.3-0.65 GB; cap how many run at once.
 const maxParallel = Number.isInteger(args?.maxParallel) && args.maxParallel > 0 ? args.maxParallel : 4
 
-if (!specs.length || !baseUrl) {
-  return { error: 'args must be { specs: [paths or ids], baseUrl: "http://localhost:8081", platforms?: ["web", "web:iphone-webkit", "web:pixel-chrome"] }' }
+if (!specs.length || (hasWeb && !baseUrl) || (hasAndroid && !androidApp)) {
+  return { error: 'args must be { specs: [paths or ids], platforms?: ["web", "web:iphone-webkit", "web:pixel-chrome", "android"], baseUrl: "http://localhost:8081" (for web), appIds: { android: "com.example.app" } (for android) }' }
 }
-const unsupported = platforms.filter((p) => !/^web(:[a-z0-9-]+)?$/.test(p))
+const unsupported = platforms.filter((p) => !/^web(:[a-z0-9-]+)?$/.test(p) && p !== 'android')
 if (unsupported.length) {
-  return { error: `only web platforms are supported in v0.1; not: ${unsupported.join(', ')}` }
+  return { error: `supported platforms are web profiles and android; not: ${unsupported.join(', ')} (iOS is imported from CI)` }
 }
 
 const setupSchema = {
@@ -97,26 +102,36 @@ async function mapLimit(items, limit, fn) {
 phase('Setup')
 const setup = await agent(
   `Setup task. Specs: ${JSON.stringify(specs)}. Platforms: ${JSON.stringify(platforms)}. Mode: agentic. ` +
-    'Save the specs, create the run, lease one device per target. ' +
+    'Save the specs and create the run. Then lease: for each web target (spec x web profile) its own lease; for android, ONE lease ' +
+    '(qa-core picks a free attached device) and list that same leaseId for every android target. ' +
     'Return { runId, leases: [{ leaseId, specId, platform }], skipped: ["specId@platform", ...] } or { error }.',
   { agentType: A('coordinator'), label: 'setup', phase: 'Setup', schema: setupSchema },
 )
 if (!setup || setup.error || !setup.runId) {
   return { error: setup?.error ?? 'setup agent did not return a run', runId: setup?.runId ?? null }
 }
-log(`run ${setup.runId}: ${setup.leases.length} target(s), up to ${maxParallel} at once`)
+// Targets that share a lease (one Android device) run one after another; different leases run in parallel.
+const groups = []
+for (const l of setup.leases) {
+  const g = groups.find((x) => x[0].leaseId === l.leaseId)
+  if (g) g.push(l)
+  else groups.push([l])
+}
+log(`run ${setup.runId}: ${setup.leases.length} target(s) on ${groups.length} lease(s), up to ${maxParallel} at once`)
 if (setup.skipped?.length) log(`skipped (spec does not declare the platform): ${setup.skipped.join(', ')}`)
 
 let runners = []
 let executeError = null
 try {
-  // 2) EXECUTE: every target has its own isolated browser, so targets run in parallel.
+  // 2) EXECUTE: every web target has its own isolated browser; targets on one device go in sequence.
   phase('Execute')
-  runners = await mapLimit(setup.leases, maxParallel, async (lease) => {
+  const runTarget = async (lease) => {
+    const android = base(lease.platform) === 'android'
     const result = await agent(
-      `runId=${setup.runId} specId=${lease.specId} platform=${lease.platform} leaseId=${lease.leaseId} baseUrl=${baseUrl}. ` +
+      `runId=${setup.runId} specId=${lease.specId} platform=${lease.platform} leaseId=${lease.leaseId} ` +
+        (android ? `appId=${androidApp}. ` : `baseUrl=${baseUrl}. `) +
         'Execute the spec through driver_call and record everything in qa-core.',
-      { agentType: A('runners:web'), label: `${lease.platform}:${lease.specId}`, phase: 'Execute', schema: runnerSchema },
+      { agentType: A(android ? 'runners:android' : 'runners:web'), label: `${lease.platform}:${lease.specId}`, phase: 'Execute', schema: runnerSchema },
     )
     const runner = { specId: lease.specId, platform: lease.platform, ...(result ?? { status: 'error', stepsRecorded: 0, blockers: ['runner agent did not return'] }) }
     // VERIFY right after this target's runner, without waiting for the other targets.
@@ -126,7 +141,13 @@ try {
       { agentType: A('oracle'), label: `verify ${lease.platform}:${lease.specId}`, phase: 'Verify', schema: oracleSchema },
     )
     return { ...runner, verdicts: judged?.verdicts ?? null }
+  }
+  const perGroup = await mapLimit(groups, maxParallel, async (group) => {
+    const out = []
+    for (const lease of group) out.push(await runTarget(lease))
+    return out
   })
+  runners = perGroup.flat()
 } catch (err) {
   // Keep going: the report and the lease release below must still happen.
   executeError = String(err)
@@ -152,7 +173,7 @@ if (paritySpecs.length && !executeError) {
 // 5) REPORT: always runs, also after failures, so no browser is left behind.
 phase('Report')
 const report = await agent(
-  `Finish task. runId=${setup.runId}. Lease ids to release: ${JSON.stringify(setup.leases.map((l) => l.leaseId))}. ` +
+  `Finish task. runId=${setup.runId}. Lease ids to release: ${JSON.stringify([...new Set(setup.leases.map((l) => l.leaseId))])}. ` +
     'Release them, finish the run, render the md report and then the html report. Return { reportPath (the html report), summary } or { error }.',
   { agentType: A('coordinator'), label: 'report', phase: 'Report', schema: reportSchema },
 )

@@ -112,6 +112,55 @@ describe('workflows/run.js', () => {
     expect(r.result).toEqual({ error: 'spec is invalid', runId: null });
     expect(r.calls).toHaveLength(1);
     expect((await runWorkflow({ specs: [] }, failing)).result.error).toMatch(/args must be/);
-    expect((await runWorkflow({ specs: ['a'], baseUrl: 'x', platforms: ['android'] }, failing)).result.error).toMatch(/only web platforms/);
+    expect((await runWorkflow({ specs: ['a'], baseUrl: 'x', platforms: ['android'] }, failing)).result.error).toMatch(/appIds/);
+  });
+});
+
+describe('workflows/run.js with Android', () => {
+  it('runs Android targets that share one device in sequence, in parallel with web, with the app id', async () => {
+    const leases = [
+      { leaseId: 'ls_w1', specId: 'login', platform: 'web:desktop-chrome' },
+      { leaseId: 'ls_w2', specId: 'paywall', platform: 'web:desktop-chrome' },
+      { leaseId: 'ls_a', specId: 'login', platform: 'android' },
+      { leaseId: 'ls_a', specId: 'paywall', platform: 'android' },
+    ];
+    const order: string[] = [];
+    let androidBusy = false;
+    let overlap = false;
+    const impl: AgentImpl = async (prompt, opts) => {
+      if (opts.label === 'setup') return { runId: 'run_1', leases, skipped: [] };
+      if (opts.label === 'report') return { reportPath: '/p/report.html', summary: [] };
+      if (opts.agentType === 'paritest:oracle') return { verdicts: [] };
+      if (opts.agentType === 'paritest:parity-analyst') return { realDiffs: [], expectedDiffs: [] };
+      if (opts.agentType === 'paritest:runners:android') {
+        if (androidBusy) overlap = true;
+        androidBusy = true;
+        order.push(opts.label!);
+        await new Promise((r) => setTimeout(r, 20));
+        androidBusy = false;
+      } else {
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      return { status: 'completed', stepsRecorded: 3 };
+    };
+    const { calls, result } = await runWorkflow({ specs: ['login', 'paywall'], platforms: ['web:desktop-chrome', 'android'], baseUrl: 'http://localhost:8099', appIds: { android: 'com.paritest.demo' } }, impl);
+    expect(overlap).toBe(false);
+    expect(order).toEqual(['android:login', 'android:paywall']);
+    const androidCall = calls.find((c) => c.opts.agentType === 'paritest:runners:android')!;
+    expect(androidCall.prompt).toBe('runId=run_1 specId=login platform=android leaseId=ls_a appId=com.paritest.demo. Execute the spec through driver_call and record everything in qa-core.');
+    expect(calls.find((c) => c.opts.agentType === 'paritest:runners:web')!.prompt).toContain('baseUrl=http://localhost:8099.');
+    expect(calls[0]!.prompt).toContain('for android, ONE lease');
+    expect(calls.at(-1)!.prompt).toContain('["ls_w1","ls_w2","ls_a"]');
+    expect((result.runners as unknown[]).length).toBe(4);
+    expect(calls.filter((c) => c.opts.agentType === 'paritest:parity-analyst')).toHaveLength(2);
+  });
+
+  it('needs the Android app id, and does not need a base URL for Android-only runs', async () => {
+    const never: AgentImpl = async () => ({});
+    expect((await runWorkflow({ specs: ['a'], platforms: ['android'] }, never)).result.error).toMatch(/appIds/);
+    const ok = await runWorkflow({ specs: ['a'], platforms: ['android'], appIds: { android: 'com.x' } }, async (_p, opts) =>
+      opts.label === 'setup' ? { error: 'stop here' } : {});
+    expect(ok.result.error).toBe('stop here');
+    expect((await runWorkflow({ specs: ['a'], platforms: ['ios'], baseUrl: 'x' }, never)).result.error).toMatch(/iOS is imported from CI/);
   });
 });

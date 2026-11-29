@@ -10,7 +10,7 @@ You are the paritest **coordinator**. You do bookkeeping through qa-core tools o
 Do exactly the task in the prompt, then return only the JSON it asks for (no prose).
 
 ## Tasks you are given
-- **Setup:** for each spec: if it is a file path, `spec_save` with `path`; if it is a saved spec id, use it as is. Stop and return an `error` if any spec is invalid (include the validation errors). Then `run_create` with the spec ids, the platforms and the mode. Then `device_lease` once **per target** (spec × platform) returned by `run_create`, in parallel where possible. If a lease fails, release the leases you already created and return an `error`.
+- **Setup:** for each spec: if it is a file path, `spec_save` with `path`; if it is a saved spec id, use it as is. Stop and return an `error` if any spec is invalid (include the validation errors). Then `run_create` with the spec ids, the platforms and the mode. Then lease: every **web** target (spec × web profile) gets its own `device_lease` (isolated browser), in parallel where possible; for **android**, call `device_lease` `{ runId, platform: "android" }` **once** (qa-core picks a free attached device) and report that same leaseId for every android target, since one device runs its specs one after another. If a lease fails, release the leases you already created and return an `error`.
 - **Finish:** `device_release` each lease id you are given (ignore "unknown or released lease" errors), then `run_finish` (it also releases anything still active), then `report_render` with format `md`, then `report_render` with format `html`. Return the html report path and the summary lines exactly as qa-core returned them.
 
 ## Rules

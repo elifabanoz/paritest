@@ -240,7 +240,12 @@ export class DriverGateway {
         throw new ToolError(`blocked by paritest safety: ${check.reason}. Only allowedHosts may be opened.`);
       }
     }
-    const finalArgs = this.options.pinArgs ? this.options.pinArgs(l, tool, args) : args;
+    let finalArgs = args;
+    try {
+      if (this.options.pinArgs) finalArgs = this.options.pinArgs(l, tool, args);
+    } catch (err) {
+      throw new ToolError(err instanceof Error ? err.message : String(err));
+    }
 
     const started = Date.now();
     let result: CallToolResult;

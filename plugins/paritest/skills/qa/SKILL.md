@@ -1,6 +1,6 @@
 ---
 name: qa
-description: Test a web app with paritest - run paritest specs in isolated browsers across web profiles (desktop Chrome, iPhone WebKit, Pixel Chromium), judge assertions with an independent oracle, diff the platforms and render an HTML parity report. Use when the user asks to test, QA or run paritest specs against an app (web in v0.1).
+description: Test an app with paritest - run paritest specs in isolated browsers across web profiles (desktop Chrome, iPhone WebKit, Pixel Chromium) and on Android devices or emulators, judge assertions with an independent oracle, diff the platforms and render an HTML parity report. Use when the user asks to test, QA or run paritest specs against an app (web and Android).
 argument-hint: "<spec files or ids> [on <base URL>] [on web, web:iphone-webkit, web:pixel-chrome]"
 allowed-tools: Workflow(paritest:run), mcp__plugin_paritest_qa-core__spec_validate, mcp__plugin_paritest_qa-core__spec_save, mcp__plugin_paritest_qa-core__spec_list, mcp__plugin_paritest_qa-core__spec_get, mcp__plugin_paritest_qa-core__run_create, mcp__plugin_paritest_qa-core__run_status, mcp__plugin_paritest_qa-core__run_finish, mcp__plugin_paritest_qa-core__device_list, mcp__plugin_paritest_qa-core__device_lease, mcp__plugin_paritest_qa-core__device_release, mcp__plugin_paritest_qa-core__report_render
 ---
@@ -13,20 +13,22 @@ You start one paritest run and report back. **You never judge whether the app is
 ## 1. Work out the inputs
 - **Specs:** spec file paths or saved spec ids from the request. If none are given, use `.paritest/specs/*.yaml` in the project. If there are none either, stop and tell the user to write a spec (schema: `${CLAUDE_PLUGIN_ROOT}/schema/spec.schema.json`; example: `examples/specs/login.yaml` in the paritest repo).
 - **Base URL:** a URL in the request, else `app.web.baseUrl` in `.paritest/config.yaml`. If neither exists, ask the user. Its host must be in the plugin's allowed hosts (default: localhost, 127.0.0.1), otherwise qa-core refuses navigation.
-- **Platforms:** web profiles named in the request. "all web profiles" / "parity" means `web:desktop-chrome`, `web:iphone-webkit`, `web:pixel-chrome`. Default: `web`. Native Android and iOS are not available yet; say so if asked.
+- **Platforms:** web profiles and `android` named in the request. "all web profiles" / "parity" means `web:desktop-chrome`, `web:iphone-webkit`, `web:pixel-chrome`. Default: `web`. iOS runs on CI and is imported later; say so if asked.
+- **Android app id** (only with `android`): the package name from the request, else `app.android.package` in `.paritest/config.yaml`; if neither exists, ask. The app must already be installed on an attached device or running emulator (`device_list` shows them).
 
 ## 2a. Preferred: the parallel workflow
 If the **Workflow** tool is available, call it with `name: "paritest:run"` and
-`args: { "specs": [...], "platforms": [...], "baseUrl": "..." }` (pass arrays as JSON values, not strings).
+`args: { "specs": [...], "platforms": [...], "baseUrl": "...", "appIds": { "android": "..." } }` (pass arrays and objects as JSON values, not strings; `appIds` only with android).
 It saves the specs, leases one isolated browser per target, runs the targets in parallel, has an independent oracle judge each target, diffs the platforms, and always releases the browsers and renders the reports. When it finishes, go to step 3 with its result `{ runId, reportPath, summary, runners, parity, error }`.
 If the Workflow tool is not available, or the call is refused, use 2b.
 
 ## 2b. Fallback: the same phases without workflows
 1. `spec_save` each spec (use `path` for files). Report validation errors and stop if any spec is invalid.
 2. `run_create` with the spec ids and platforms. Note the `runId`, the targets and any `skipped` combinations.
-3. `device_lease` `{ runId, platform }` once **per target** (one isolated browser each).
-4. Launch one runner subagent per target with the Agent tool, `subagent_type: "paritest:runners:web"`, **all in the same message** so they run in parallel (at most 4 at a time; start the next batch when one finishes). Prompt with ids only:
-   `runId=<runId> specId=<specId> platform=<platform> leaseId=<leaseId> baseUrl=<baseUrl>. Execute the spec through driver_call and record everything in qa-core.`
+3. `device_lease` `{ runId, platform }` once **per web target** (one isolated browser each), and **once for android** (one device; its targets run one after another on that lease).
+4. Launch one runner subagent per target with the Agent tool: `subagent_type: "paritest:runners:web"` for web targets, `"paritest:runners:android"` for android targets. Start web targets and the first android target in the same message so they run in parallel (at most 4 at a time); start the next android target only after the previous one on that device finished. Prompt with ids only:
+   web: `runId=<runId> specId=<specId> platform=<platform> leaseId=<leaseId> baseUrl=<baseUrl>. Execute the spec through driver_call and record everything in qa-core.`
+   android: `runId=<runId> specId=<specId> platform=android leaseId=<leaseId> appId=<package>. Execute the spec through driver_call and record everything in qa-core.`
    Do not add your own expectations or hints about what the app should show.
 5. As each runner finishes, launch an oracle subagent for that target: `subagent_type: "paritest:oracle"`, prompt `runId=<runId> specId=<specId> platform=<platform>. Judge every assertion of the spec on this platform strictly from the recorded evidence and record each verdict with verdict_set.` Pass ids only, never the runner's result.
 6. For every spec that ran on two or more platforms, once all its targets are done: `subagent_type: "paritest:parity-analyst"`, prompt `runId=<runId> specId=<specId>. Compute the parity diff, separate real defects from expected platform differences using the evidence, and annotate each real diff.`

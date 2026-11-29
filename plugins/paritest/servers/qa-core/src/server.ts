@@ -2,7 +2,9 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Context } from './context.js';
 import { DriverGateway } from './driver/gateway.js';
 import { parseAllowedHosts } from './driver/hosts.js';
+import { createMobileFactory, pinMobileArgs } from './driver/mobile.js';
 import { createPlaywrightFactory, pinPlaywrightArgs } from './driver/playwright.js';
+import { basePlatform } from './spec/platform.js';
 import { registerDeviceTools } from './tools/device.js';
 import { registerJudgeTools } from './tools/judge.js';
 import { registerRecordTools } from './tools/record.js';
@@ -20,10 +22,13 @@ export function createDefaultGateway(ctx: Context, env: NodeJS.ProcessEnv = proc
   const webDriver = usable(env.PARITEST_WEB_DRIVER);
   // ${CLAUDE_PLUGIN_DATA}: pinned drivers are installed here once and started with node.
   const dataDir = usable(env.PARITEST_PLUGIN_DATA) ?? usable(env.CLAUDE_PLUGIN_DATA);
+  const mobileDriver = usable(env.PARITEST_MOBILE_DRIVER);
+  const web = createPlaywrightFactory({ ...(webDriver ? { packageSpec: webDriver } : {}), dataDir, log: ctx.log });
+  const mobile = createMobileFactory({ ...(mobileDriver ? { packageSpec: mobileDriver } : {}), dataDir, log: ctx.log, env });
   return new DriverGateway(ctx, {
-    factory: createPlaywrightFactory({ ...(webDriver ? { packageSpec: webDriver } : {}), dataDir, log: ctx.log }),
+    factory: (launch) => (basePlatform(launch.platform) === 'web' ? web(launch) : mobile(launch)),
     allowedHosts,
-    pinArgs: pinPlaywrightArgs,
+    pinArgs: (lease, tool, args) => (basePlatform(lease.platform) === 'web' ? pinPlaywrightArgs(lease, tool, args) : pinMobileArgs(lease, tool, args)),
   });
 }
 
