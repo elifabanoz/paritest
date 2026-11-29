@@ -1,14 +1,16 @@
 # paritest
 
+[![ci](https://github.com/elifabanoz/paritest/actions/workflows/ci.yml/badge.svg)](https://github.com/elifabanoz/paritest/actions/workflows/ci.yml)
+
 **One test spec. Web, Android, iOS. An independent judge that can't pass a step without evidence — and a report that shows you exactly where your platforms disagree.**
 
 paritest is a multi-agent QA plugin for [Claude Code](https://claude.com/claude-code). You describe a flow once, at the level of intent ("tap *Go Premium*, read the plan prices"). Runner agents execute it on every platform in parallel and record every step with screenshots and accessibility trees. A separate oracle agent, which never sees the runners' narrative, judges your assertions from that evidence alone. A parity analyst compares the platforms and separates real defects from differences you declared as expected.
 
 > **v0.1 runs on web profiles with zero setup:** desktop Chrome, iPhone (WebKit engine + iPhone viewport) and Pixel (Chromium + Pixel viewport). Native Android and iOS come next; the architecture already treats them as platforms (see [Roadmap](#roadmap)).
 
-![The parity report: the same paywall step on desktop Chrome, iPhone (WebKit) and Pixel (Chromium); the two phone cells are framed in red with the reason underneath](docs/report-grid.png)
+![A paritest parity report: three real differences on the phone profiles, two expected differences filtered, and the iPhone screenshot with a missing price, an Invalid Date and a clipped button](docs/report.gif)
 
-<sub>A real run of the bundled demo. Desktop is fine; on both phones the Restore button runs off the screen, and on the iPhone profile the yearly price is gone and the trial date reads "Invalid Date".</sub>
+<sub>A real run of the bundled demo. **[Open the sample report →](https://elifabanoz.github.io/paritest/sample-report.html)**</sub>
 
 ## Quick start
 
@@ -31,6 +33,8 @@ Then point it at yours:
 A single HTML file per run: rows are the steps of your spec, columns are the platforms, every cell is the screenshot of that step on that platform. Cells where a platform disagrees are framed in red with a one-sentence explanation. Differences you declared as expected (a desktop-only banner, "Click" vs "Tap") are listed separately with your reason, so they never drown out the real ones.
 
 ![Findings: three real differences, two expected differences filtered with the spec's reasons](docs/report-findings.png)
+
+![The same step on desktop Chrome, iPhone (WebKit) and Pixel (Chromium); the two phone cells are framed in red with the reason underneath](docs/report-grid.png)
 
 From the bundled demo:
 
@@ -124,6 +128,10 @@ Navigation is limited to the plugin's allowed hosts (default `localhost`, `127.0
 - **v0.2** — native Android (emulator / USB device) through the same gateway
 - **v0.3** — triage, replay export to Playwright / Maestro for cheap LLM-free regression runs
 - **v0.4** — iOS simulator on CI (macOS runner), results imported into the same parity report
+
+## Contributing
+
+Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). Issues labelled [good first issue](https://github.com/elifabanoz/paritest/labels/good%20first%20issue) are a good place to start.
 
 ## License
 

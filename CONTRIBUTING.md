@@ -1,0 +1,42 @@
+# Contributing to paritest
+
+Thanks for helping. paritest is a Claude Code plugin; most of the code is **qa-core**, a TypeScript MCP server in [`plugins/paritest/servers/qa-core`](plugins/paritest/servers/qa-core). Start with [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+## Setup
+
+Node.js >= 22.13 (qa-core uses the built-in `node:sqlite`).
+
+```sh
+cd plugins/paritest/servers/qa-core
+npm ci
+npm run check        # typecheck + tests + build
+```
+
+End-to-end tests drive real browsers through the pinned Playwright MCP. They are opt-in:
+
+```sh
+PARITEST_E2E=1 npx vitest run
+```
+
+Try your local plugin in Claude Code without installing it:
+
+```sh
+claude --plugin-dir ./plugins/paritest
+claude plugin validate --strict ./plugins/paritest
+```
+
+## Rules of the road
+
+- **Tests:** every new qa-core tool gets at least one test. Pure logic (parity rules, normalization) gets unit tests; anything that drives a browser goes behind `PARITEST_E2E`.
+- **Commit the bundle:** users never build, so `plugins/paritest/servers/qa-core/dist/` is committed. Run `npm run build` and commit `dist/` with your change; CI fails if it is stale.
+- **Pinned drivers:** driver MCPs are pinned in [`plugins/paritest/drivers.json`](plugins/paritest/drivers.json), never `@latest`. A pin bump is its own pull request, with the E2E tests run.
+- **Roles stay separate:** runners record, they never judge; the oracle only sees evidence (never runner notes); `verdict_set` refuses verdicts without evidence. Changes that blur this need a design discussion first.
+- **Safety:** navigation is limited to `allowedHosts`; nothing touches real payment methods; no secrets in the repo (sensitive options go through `userConfig` with `sensitive: true`).
+- **Windows matters:** the main development machine is Windows. Build paths with `path`, and start `.cmd` shims only through a shell with validated arguments.
+- **Demo app:** after changing `examples/demo-app` or `examples/specs`, run `node tools/build-demo.mjs` so the plugin's bundled demo matches.
+- **Commits:** [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `test:`, `chore:`), small and focused.
+- **Docs:** if you change an architectural decision, update `docs/ARCHITECTURE.md` in the same pull request.
+
+## Licensing of contributions
+
+paritest is licensed under [PolyForm Noncommercial 1.0.0](LICENSE.md). By submitting a pull request you agree that your contribution is licensed under the same terms.

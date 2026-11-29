@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>paritest — cross-platform parity reports for Claude Code</title>
+<meta name="description" content="One test spec. Web, Android, iOS. An independent judge that can't pass a step without evidence, and a report that shows exactly where your platforms disagree.">
+<style>
+:root{--bg:#f6f7f9;--ink:#16181d;--muted:#667085;--accent:#3b5bdb;--line:#e4e7ec}
+@media (prefers-color-scheme:dark){:root{--bg:#0c111d;--ink:#f5f5f6;--muted:#94969c;--accent:#7c9cff;--line:#2a303c}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:880px;margin:0 auto;padding:56px 24px}
+h1{font-size:34px;margin:0 0 8px}p.lead{font-size:19px;color:var(--muted);margin:0 0 28px}
+img{max-width:100%;border:1px solid var(--line);border-radius:12px}
+.cta{display:flex;flex-wrap:wrap;gap:12px;margin:28px 0}
+.cta a{padding:10px 16px;border-radius:10px;text-decoration:none;font-weight:600;border:1px solid var(--line);color:var(--ink)}
+.cta a.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+pre{background:#11141a;color:#e6e8ec;padding:16px;border-radius:10px;overflow-x:auto;font-size:14px}
+</style>
+</head>
+<body>
+<main>
+<h1>paritest</h1>
+<p class="lead">One test spec. Web, Android, iOS. An independent judge that can't pass a step without evidence, and a report that shows exactly where your platforms disagree.</p>
+<img src="report.gif" alt="Walkthrough of a paritest parity report: three real differences on the phone profiles, two expected differences filtered, and the iPhone screenshot showing a missing price, an Invalid Date and a clipped button">
+<div class="cta">
+<a class="primary" href="sample-report.html">Open the sample report</a>
+<a href="https://github.com/elifabanoz/paritest">GitHub</a>
+</div>
+<p>The sample is a real run of the demo app bundled with the plugin, on desktop Chrome, iPhone (WebKit) and Pixel (Chromium). Try it yourself in Claude Code:</p>
+<pre>/plugin marketplace add elifabanoz/paritest
+/plugin install paritest@paritest
+/paritest:demo</pre>
+</main>
+</body>
+</html>
