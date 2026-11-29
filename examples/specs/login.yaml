@@ -1,0 +1,65 @@
+id: login-valid-credentials
+title: Log in with valid credentials
+description: >-
+  Signs in to the paritest demo app with the built-in demo account and checks
+  that the home screen greets the user on every platform.
+version: 1
+platforms: [web, android, ios]
+tags: [auth, smoke]
+
+preconditions:
+  fresh_install: true
+  user: { kind: existing, email: "qa@example.com" }
+
+steps:
+  - id: open-app
+    intent: "Open the demo app on the login screen"
+    action: launch
+    value: "{{web.baseUrl}}"
+    platform_overrides:
+      web: { note: "Navigate to {{web.baseUrl}}; the demo app has no routes" }
+    expect:
+      - visible: { testId: "login-email" }
+        timeout_ms: 15000
+
+  - id: enter-email
+    intent: "Type the demo email address into the email field"
+    action: type
+    value: "qa@example.com"
+    target: { testId: "login-email", accessibilityLabel: "Email" }
+
+  - id: enter-password
+    intent: "Type the demo password into the password field"
+    action: type
+    # Public demo credential, documented in examples/demo-app/README.md. Real
+    # projects should use preconditions.user.password_ref instead.
+    value: "paritest123"
+    target: { testId: "login-password", accessibilityLabel: "Password" }
+
+  - id: submit
+    intent: "Tap the 'Log in' button"
+    action: tap
+    target: { testId: "login-submit", text: "Log in" }
+    expect:
+      - visible: { testId: "home-screen" }
+        timeout_ms: 10000
+      - hidden: { testId: "login-error" }
+
+  - id: read-home
+    intent: "Read the greeting and check that the upgrade button is shown"
+    action: read
+    observe:
+      greeting: { testId: "home-greeting", type: text }
+      upgrade_button: { testId: "upgrade-button", type: presence }
+    expect:
+      - text:
+          target: { testId: "home-greeting" }
+          match: { equals: "Welcome, qa@example.com" }
+
+assertions:
+  - id: logged-in
+    check: "After submitting valid credentials the home screen greets qa@example.com and offers the Go Premium button"
+    evidence_from: [submit, read-home]
+
+parity:
+  compare: [greeting, upgrade_button, status]
