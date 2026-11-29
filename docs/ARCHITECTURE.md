@@ -1,63 +1,64 @@
 # paritest — Architecture
 
-> Claude Code için çok platformlu, çoklu ajanlı QA plugin'i. Tek bir platformdan bağımsız test spec'i web, Android ve iOS'ta koşar; bağımsız bir doğrulayıcı ajan sonucu kanıta dayanarak değerlendirir; platformlar arası tutarsızlıklar tek bir parity raporunda gösterilir.
+> A cross-platform, multi-agent QA plugin for Claude Code. A single platform-independent test spec runs on web, Android and iOS; an independent verifier agent evaluates the result based on evidence; cross-platform inconsistencies are shown in a single parity report.
 
 ---
-## 1. Ürün tanımı
+## 1. Product definition
 
-Tek bir platformdan bağımsız test senaryosu (spec) yazılır. Bu senaryo **web, Android ve iOS'ta paralel** koşar. Ayrı ajanlar sonucu **kanıta dayanarak** doğrular, platformlar arasındaki **tutarsızlıkları (parity diff)** çıkarır ve hataları sınıflandırıp rapor eder.
+A single platform-independent test scenario (spec) is written. This scenario runs **in parallel on web, Android and iOS**. Separate agents verify the result **based on evidence**, extract the **inconsistencies between platforms (parity diff)**, and classify and report the failures.
 
-### Mevcut araçlardan farkı
+### How it differs from existing tools
 
-Cihaz süren MCP'ler zaten var: Playwright MCP, mobile-mcp, Appium MCP, Maestro MCP. Biz bunları yeniden yazmıyoruz, üstlerine şunları ekliyoruz:
+MCPs that drive devices already exist: Playwright MCP, mobile-mcp, Appium MCP, Maestro MCP. We do not rewrite them; we add the following on top of them:
 
-1. **Platformdan bağımsız spec DSL'i.** Aynı step id'leri üç platformda da geçerli olduğu için sonuçlar adım adım hizalanabiliyor.
-2. **Rol ayrımı.** Koşan ajan (runner) sonuca karar vermez. Kararı yalnızca kanıtı gören ayrı bir ajan (oracle) verir. Böylece ajan kendi işini notlandırmamış olur.
-3. **Parity diff.** "Android'de fiyat görünüyor, iOS'ta görünmüyor" türünden platformlar arası farkları otomatik bulur ve beklenen farkları (mağaza fiyatı, sistem diyaloğu) ayıklar.
-4. **"LLM keşfeder, kod tekrar oynatır."** Başarılı bir ajan koşusu Playwright `.spec.ts` ya da Maestro `.yaml` olarak dışa aktarılır. Regresyon koşuları LLM'siz ve ucuz olur, LLM yalnızca hata çıktığında devreye girer.
-5. **Abonelik ve satın alma akışları birinci sınıf senaryodur.** Sandbox satın alma, restore ve paywall parity'si hazır şablon olarak gelir.
+1. **Platform-independent spec DSL.** Because the same step ids are valid on all three platforms, results can be aligned step by step.
+2. **Role separation.** The agent that runs the test (runner) does not decide the outcome. The decision comes from a separate agent (the oracle) that sees only the evidence. This way no agent grades its own work.
+3. **Parity diff.** Automatically finds cross-platform differences of the kind "the price is visible on Android but not on iOS", and filters out expected differences (store price, system dialog).
+4. **"The LLM explores, code replays."** A successful agent run is exported as a Playwright `.spec.ts` or a Maestro `.yaml`. Regression runs are LLM-free and cheap; the LLM steps in only when a failure occurs.
+5. **Subscription and purchase flows are first-class scenarios.** Sandbox purchase, restore and paywall parity ship as ready-made templates.
 
 ---
 
-## 2. Katmanlı mimari
+## 2. Layered architecture
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│ L4  Giriş noktaları: skills (/paritest:qa, /paritest:doctor …)       │
+│ L4  Entry points: skills (/paritest:qa, /paritest:doctor …)          │
 ├──────────────────────────────────────────────────────────────────────┤
-│ L3  Orkestrasyon: workflows/ (run.js, explore.js, regress.js)        │
-│     → deterministik fan-out, faz yönetimi, try/finally ile cihaz iadesi │
+│ L3  Orchestration: workflows/ (run.js, explore.js, regress.js)       │
+│     → deterministic fan-out, phase management, device return via try/finally │
 ├──────────────────────────────────────────────────────────────────────┤
-│ L2  Ajanlar (agents/): planner · runners(web/android/ios) · oracle   │
+│ L2  Agents (agents/): planner · runners(web/android/ios) · oracle    │
 │     parity-analyst · triage · healer · coordinator                   │
 ├──────────────────────────────────────────────────────────────────────┤
-│ L1  qa-core MCP (bizim): spec, run, cihaz kiralama, adım/kanıt kaydı,│
-│     verdict, parity diff, flake geçmişi, rapor, replay export, import│
+│ L1  qa-core MCP (ours): spec, run, device leasing, step/evidence     │
+│     recording, verdict, parity diff, flake history, report, replay   │
+│     export, import                                                   │
 ├──────────────────────────────────────────────────────────────────────┤
-│ L0  Sürücü MCP'ler (hazır): Playwright MCP (web) · mobile-mcp        │
-│     (Android/iOS sim) · Maestro CLI (replay, CI) · ileride Appium/   │
-│     BrowserStack adaptörü                                            │
+│ L0  Driver MCPs (off-the-shelf): Playwright MCP (web) · mobile-mcp   │
+│     (Android/iOS sim) · Maestro CLI (replay, CI) · later an Appium/  │
+│     BrowserStack adapter                                             │
 ├──────────────────────────────────────────────────────────────────────┤
-│ Yan katman: hooks (izleme, host guard, doctor) · CI şablonları       │
+│ Side layer: hooks (tracing, host guard, doctor) · CI templates       │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-**Kritik karar: sürücülere doğrudan değil, qa-core'un "driver gateway"i üzerinden erişilir (§5.0).** Claude Code bir MCP sunucusunu oturum başına **tek süreç** olarak başlatır. Paralel çalışan iki web runner'ı aynı Playwright MCP sürecini, yani aynı tarayıcıyı paylaşır ve birbirinin sekmesini bozar. mobile-mcp'de "aktif cihaz" global bir durumsa Android ve iOS runner'ları da aynı şekilde çakışır. Bu yüzden runner'lar sürücü MCP'lerini doğrudan görmez. qa-core her cihaz kiralaması (lease) için ayrı bir sürücü alt süreci açar ve çağrıları ona yönlendirir.
+**Critical decision: drivers are not accessed directly but through qa-core's "driver gateway" (§5.0).** Claude Code starts an MCP server as a **single process** per session. Two web runners running in parallel share the same Playwright MCP process, that is, the same browser, and break each other's tabs. If the "active device" in mobile-mcp is global state, the Android and iOS runners collide in the same way. That is why runners do not see the driver MCPs directly. qa-core opens a separate driver subprocess for each device lease and routes calls to it.
 
-**Temel ilke:** Durumun tamamı (run, adım, kanıt, verdict) qa-core'da tutulur. Ajanlar birbirine uzun metin aktarmaz, **id** aktarır (`runId`, `specId`, `evidenceId`). Bu sayede workflow script'i ve ajanların context'leri küçük kalır, her şey sonradan denetlenebilir.
+**Core principle:** All state (run, step, evidence, verdict) is kept in qa-core. Agents do not pass long text to each other; they pass **ids** (`runId`, `specId`, `evidenceId`). This keeps the workflow script and the agents' contexts small, and everything can be audited afterwards.
 
 ---
 
-## 3. Repo yapısı
+## 3. Repo structure
 
-Repo kökü bir **marketplace**, plugin ise bir alt klasör olacak. Sebep: plugin kökünde duran `CLAUDE.md` context'e yüklenmiyor ve validator uyarı veriyor. Geliştirme dokümanları, örnek uygulama ve CI şablonları plugin'in dışında kalmalı.
+The repo root will be a **marketplace**, and the plugin a subfolder. Reason: a `CLAUDE.md` at the plugin root is not loaded into context, and the validator warns about it. Development docs, the example app and the CI templates must stay outside the plugin.
 
 ```
-paritest/                              # repo kökü = marketplace
+paritest/                              # repo root = marketplace
 ├── .claude-plugin/
 │   └── marketplace.json               # source: ./plugins/paritest
-├── docs/ARCHITECTURE.md               # bu belge
-├── plugins/paritest/                  # PLUGIN KÖKÜ
+├── docs/ARCHITECTURE.md               # this document
+├── plugins/paritest/                  # PLUGIN ROOT
 │   ├── .claude-plugin/plugin.json
 │   ├── .mcp.json
 │   ├── agents/
@@ -71,9 +72,9 @@ paritest/                              # repo kökü = marketplace
 │   │   ├── triage.md
 │   │   └── healer.md
 │   ├── skills/
-│   │   ├── qa/SKILL.md                # kullanıcı giriş noktası
-│   │   ├── spec-authoring/SKILL.md    # DSL referansı + örnekler
-│   │   ├── platform-quirks/SKILL.md   # sistem diyalogları, klavye, WebView, Expo
+│   │   ├── qa/SKILL.md                # user entry point
+│   │   ├── spec-authoring/SKILL.md    # DSL reference + examples
+│   │   ├── platform-quirks/SKILL.md   # system dialogs, keyboard, WebView, Expo
 │   │   ├── subscription-testing/SKILL.md
 │   │   └── doctor/SKILL.md
 │   ├── workflows/
@@ -83,19 +84,19 @@ paritest/                              # repo kökü = marketplace
 │   ├── hooks/hooks.json
 │   ├── scripts/                       # doctor.mjs, notify-fail.mjs
 │   ├── schema/spec.schema.json
-│   └── servers/qa-core/               # TypeScript MCP sunucusu
+│   └── servers/qa-core/               # TypeScript MCP server
 │       ├── src/
 │       │   ├── index.ts               # MCP stdio bootstrap
 │       │   ├── tools/                 # spec.ts run.ts device.ts step.ts evidence.ts
 │       │   │                          # verdict.ts parity.ts flake.ts report.ts export.ts import.ts
-│       │   ├── db/                    # SQLite şema + migration
-│       │   ├── parity/                # hizalama + normalizasyon + diff
+│       │   ├── db/                    # SQLite schema + migrations
+│       │   ├── parity/                # alignment + normalization + diff
 │       │   ├── compile/               # spec+trace → Playwright / Maestro
-│       │   └── devices/               # adb, simctl, playwright tespiti + lease
+│       │   └── devices/               # adb, simctl, playwright detection + lease
 │       ├── test/                      # vitest
-│       └── dist/index.js              # esbuild tek dosya bundle (commit'lenir)
+│       └── dist/index.js              # esbuild single-file bundle (committed)
 ├── examples/
-│   ├── demo-app/                      # Expo + react-native-web: tek kod, 3 platform
+│   ├── demo-app/                      # Expo + react-native-web: one codebase, 3 platforms
 │   └── specs/                         # login.yaml, paywall-monthly.yaml, onboarding.yaml
 └── ci/github/
     ├── paritest-web.yml
@@ -103,13 +104,13 @@ paritest/                              # repo kökü = marketplace
     └── paritest-ios.yml
 ```
 
-**Örnek uygulama:** Expo SDK 58 + react-native-web, paket kimliği `com.paritest.demo`, web'de `npm run web` ile 8081'de çalışır. Hesap `qa@example.com` / `paritest123` tamamen yereldir, ağ çağrısı ve ödeme SDK'sı yoktur. RN `testID` web'de `data-testid` olur (doğrulandı).
+**Example app:** Expo SDK 58 + react-native-web, package id `com.paritest.demo`, runs on web on port 8081 with `npm run web`. The account `qa@example.com` / `paritest123` is fully local; there are no network calls and no payment SDK. RN `testID` becomes `data-testid` on web (verified).
 
-**Örnek uygulama neden Expo + react-native-web?** Aynı kod tabanı ve aynı `testID`'lerle web, Android ve iOS'u verir. Parity demosu için ideal, README videosu da buradan çıkar.
+**Why Expo + react-native-web for the example app?** It gives web, Android and iOS from the same codebase with the same `testID`s. It is ideal for the parity demo, and the README video comes from it too.
 
 ---
 
-## 4. Plugin manifest ve MCP konfigürasyonu
+## 4. Plugin manifest and MCP configuration
 
 ### `plugins/paritest/.claude-plugin/plugin.json`
 
@@ -124,11 +125,11 @@ paritest/                              # repo kökü = marketplace
   "license": "PolyForm-Noncommercial-1.0.0",
   "keywords": ["qa", "testing", "mobile", "playwright", "maestro", "multi-agent"],
   "userConfig": {
-    "web_base_url":   { "type": "string", "title": "Web base URL", "description": "Test edilecek web uygulamasının adresi (ör. http://localhost:8081)" },
-    "allowed_hosts":  { "type": "string", "multiple": true, "title": "Allowed hosts", "description": "Ajanların gidebileceği host'lar. Bunların dışındaki navigasyon engellenir", "default": ["localhost", "127.0.0.1"] },
-    "android_package":{ "type": "string", "title": "Android package", "description": "ör. com.elif.petiki" },
-    "ios_bundle_id":  { "type": "string", "title": "iOS bundle id", "description": "ör. com.elif.petiki" },
-    "browserstack_key": { "type": "string", "title": "BrowserStack access key", "description": "Opsiyonel, bulut cihazlar için", "sensitive": true }
+    "web_base_url":   { "type": "string", "title": "Web base URL", "description": "Address of the web app under test (e.g. http://localhost:8081)" },
+    "allowed_hosts":  { "type": "string", "multiple": true, "title": "Allowed hosts", "description": "Hosts the agents may visit. Navigation outside them is blocked", "default": ["localhost", "127.0.0.1"] },
+    "android_package":{ "type": "string", "title": "Android package", "description": "e.g. com.elif.petiki" },
+    "ios_bundle_id":  { "type": "string", "title": "iOS bundle id", "description": "e.g. com.elif.petiki" },
+    "browserstack_key": { "type": "string", "title": "BrowserStack access key", "description": "Optional, for cloud devices", "sensitive": true }
   }
 }
 ```
@@ -154,121 +155,121 @@ paritest/                              # repo kökü = marketplace
 }
 ```
 
-- Plugin'in `.mcp.json` dosyasında **yalnızca qa-core** yer alır. Sürücü MCP'leri qa-core'un alt süreçleri olarak çalışır (§5.0). İsteyen kullanıcı Playwright MCP'yi elle denemek için ayrıca kendi ayarlarına ekleyebilir, ama runner'lar onu kullanmaz.
-- Sürücü sürümleri `@latest` olmamalı, **sabitlenmeli** (pin). Sürücünün tool adları değişirse runner'lar bozulur. Pinlerin tek kaynağı `plugins/paritest/drivers.json`'dır (paket + Playwright tarayıcı revizyonları); qa-core ve `doctor` onu okur, bir test `.mcp.json` ile eşleştiğini kontrol eder.
-- **Sürücü kurulumu ve başlatma:** Pinli paket ilk lease'te **tembel** olarak bir kez `${CLAUDE_PLUGIN_DATA}/drivers/<scope>__<ad>@<sürüm>/` altına `npm install` ile kurulur. Kurulum önce bir staging klasörüne yapılıp sonra yerine taşınır; yarım kalan kurulum geride bozuk klasör bırakmaz. Aynı süreçte eşzamanlı lease'ler tek kurulumu paylaşır; farklı süreçler (iki Claude Code oturumu) atomik `mkdir` kilidiyle sıralanır, terk edilmiş kilit 15 dakika sonra devralınır. Kurulu sürüm pinle eşleşmezse yeniden kurulur. Giriş dosyası paketin `package.json` → `bin` alanından çözülür ve `node <bin>` ile doğrudan başlatılır (açılış ~0.45 sn, temiz kapanış). Plugin veri klasörü yoksa ya da kurulum başarısız olursa (ör. internet yok) bu loglanır ve `npx -y <pin>` yedeğine düşülür (Windows'ta `npx.cmd`).
-- **Tarayıcılar:** Profilin ihtiyaç duyduğu Playwright tarayıcısı (`chromium` + headless shell, `webkit`, `firefox`) pinli revizyonda yoksa ilk kullanımda aynı pinli sürücünün `install-browser` komutuyla, kilit altında indirilir. Kurulu sayılması için Playwright'ın `INSTALLATION_COMPLETE` işareti gerekir. Sistem tarayıcıları (`chrome`, `msedge`) indirilmez, `doctor` raporlar.
-- **Kapanış:** `node` modunda önce düzgün kapatma (stdin EOF, Playwright tarayıcıyı kapatır) denenir; süreç 3 sn sonra hâlâ yaşıyorsa `taskkill /T /F` ile ağaç öldürülür. `npx` modunda `cmd.exe` stdin EOF ile kapanmadığı ve ebeveyni ölünce ağaç koptuğu için ağaç kapatmadan **önce** öldürülür. Ölmüş bir PID'ye asla `taskkill` gönderilmez (PID yeniden kullanılmış olabilir). E2E testi iki modda da release sonrası hiçbir alt sürecin yaşamadığını doğrular.
-- `${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_DATA}` ve `${CLAUDE_PROJECT_DIR}` plugin `.mcp.json` dosyasında `command`, `args` ve `env` içinde çözülür ve sunucu sürecine ayrıca env değişkeni olarak da verilir (doğrulandı). Stdio sunucusunun çalışma klasörü (cwd) dokümante edilmemiştir; qa-core proje klasörünü `PARITEST_PROJECT_DIR` → `CLAUDE_PROJECT_DIR` → `process.cwd()` sırasıyla çözer ve hangisini kullandığını stderr'e loglar.
-- `multiple: true` olan bir `userConfig` değerinin (`allowed_hosts`) env değişkenine hangi biçimde (JSON dizisi mi, virgüllü mü) yazıldığı dokümante edilmemiştir. qa-core ikisini de kabul eder; gerçek biçim M1'de ölçülür.
-- `mobile-mcp` telemetrisi (PostHog) varsayılan olarak açıktır; `MOBILEMCP_DISABLE_TELEMETRY=1` ile kapatılır.
-- Plugin'e ait MCP tool'larının adları `mcp__plugin_paritest_<server>__<tool>` biçiminde olur, ör. `mcp__plugin_paritest_qa-core__step_record` (`A-Z a-z 0-9 _ -` dışındaki karakterler `_` olur). Bu adlar ajanların `tools:` listesinde, hook matcher'larında ve izin kurallarında aynen kullanılır. `userConfig` alanlarında `type`, `title` ve `description` zorunludur.
+- The plugin's `.mcp.json` file contains **only qa-core**. The driver MCPs run as subprocesses of qa-core (§5.0). A user who wants to try Playwright MCP by hand can add it to their own settings separately, but the runners do not use it.
+- Driver versions must not be `@latest`; they must be **pinned**. If a driver's tool names change, the runners break. The single source of the pins is `plugins/paritest/drivers.json` (packages + Playwright browser revisions); qa-core and `doctor` read it, and a test checks that it matches `.mcp.json`.
+- **Driver installation and startup:** The pinned package is installed **lazily**, once, on the first lease, with `npm install` under `${CLAUDE_PLUGIN_DATA}/drivers/<scope>__<name>@<version>/`. The installation is first done in a staging folder and then moved into place; an interrupted installation does not leave a broken folder behind. Concurrent leases in the same process share a single installation; different processes (two Claude Code sessions) are serialized with an atomic `mkdir` lock, and an abandoned lock is taken over after 15 minutes. If the installed version does not match the pin, it is reinstalled. The entry file is resolved from the package's `package.json` → `bin` field and started directly with `node <bin>` (startup ~0.45 s, clean shutdown). If the plugin data folder does not exist or the installation fails (e.g. no internet), this is logged and it falls back to `npx -y <pin>` (`npx.cmd` on Windows).
+- **Browsers:** If the Playwright browser the profile needs (`chromium` + headless shell, `webkit`, `firefox`) is not present at the pinned revision, it is downloaded on first use with the `install-browser` command of the same pinned driver, under the lock. To count as installed, Playwright's `INSTALLATION_COMPLETE` marker is required. System browsers (`chrome`, `msedge`) are not downloaded; `doctor` reports them.
+- **Shutdown:** In `node` mode, a graceful shutdown (stdin EOF, Playwright closes the browser) is tried first; if the process is still alive after 3 s, the tree is killed with `taskkill /T /F`. In `npx` mode, because `cmd.exe` does not exit on stdin EOF and the tree gets detached when its parent dies, the tree is killed **before** closing. `taskkill` is never sent to a dead PID (the PID may have been reused). The E2E test verifies in both modes that no subprocess is alive after release.
+- `${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_DATA}` and `${CLAUDE_PROJECT_DIR}` are resolved in the plugin `.mcp.json` file inside `command`, `args` and `env`, and are also passed to the server process as env variables (verified). The working directory (cwd) of the stdio server is not documented; qa-core resolves the project folder in the order `PARITEST_PROJECT_DIR` → `CLAUDE_PROJECT_DIR` → `process.cwd()` and logs which one it used to stderr.
+- The format in which a `userConfig` value with `multiple: true` (`allowed_hosts`) is written to the env variable (a JSON array or comma-separated) is not documented. qa-core accepts both; the actual format is measured in M1.
+- `mobile-mcp` telemetry (PostHog) is on by default; it is turned off with `MOBILEMCP_DISABLE_TELEMETRY=1`.
+- The names of the plugin's MCP tools take the form `mcp__plugin_paritest_<server>__<tool>`, e.g. `mcp__plugin_paritest_qa-core__step_record` (characters other than `A-Z a-z 0-9 _ -` become `_`). These names are used verbatim in the agents' `tools:` lists, in hook matchers and in permission rules. In `userConfig` fields, `type`, `title` and `description` are required.
 
 ---
 
-## 5. qa-core MCP sunucusu
+## 5. qa-core MCP server
 
-**Teknoloji:** TypeScript, `@modelcontextprotocol/sdk`, Node'un yerleşik `node:sqlite` modülü, `zod`, `yaml`, `ajv`. Dağıtım için esbuild ile tek dosyalık bir bundle commit'lenir, kullanıcı tarafında build adımı olmaz.
+**Technology:** TypeScript, `@modelcontextprotocol/sdk`, Node's built-in `node:sqlite` module, `zod`, `yaml`, `ajv`. For distribution, a single-file bundle built with esbuild is committed; there is no build step on the user's side.
 
-**Neden `node:sqlite`, `better-sqlite3` değil:** `better-sqlite3` native (`.node`) bir modüldür. Tek dosyaya bundle'lanamaz ve kullanıcının Node sürümüne ve işletim sistemine göre derlenmiş bir binary ister. `node:sqlite` Node'a gömülüdür, native bağımlılık yoktur.
+**Why `node:sqlite` and not `better-sqlite3`:** `better-sqlite3` is a native (`.node`) module. It cannot be bundled into a single file, and it needs a binary compiled for the user's Node version and operating system. `node:sqlite` is built into Node; there is no native dependency.
 
-- **Gereksinim:** Node `>=22.13` (`node:sqlite` bu sürümden itibaren bayraksız). `package.json` içinde `engines` ile belirtilir; `doctor` Node sürümünü kontrol eder ve eskiyse yükseltme komutu gösterir. qa-core da açılışta kontrol eder ve net bir hatayla çıkar.
-- **Deneysel uyarı:** Node 22'de `node:sqlite` yüklenince `ExperimentalWarning` basılır. qa-core yalnızca bu uyarıyı (tipi `ExperimentalWarning` ve mesajı SQLite olan) susturur; diğer uyarılara dokunmaz. Bunun için modül, filtre kurulduktan sonra tembel olarak yüklenir.
-- **Eşzamanlılık:** Bağlantı açılırken `journal_mode=WAL`, `busy_timeout=5000`, `foreign_keys=ON` ayarlanır. Yazma işlemleri `BEGIN IMMEDIATE` transaction'ları içinde yapılır; paralel runner'lar aynı anda yazabilir.
-- **Repository katmanı:** Tool'lar SQL görmez. `db/driver.ts` küçük bir `SqlDatabase` arayüzü sunar (`exec`, `run`, `get`, `all`, `transaction`), `db/repositories.ts` bunun üstünde çalışır. SQLite sürücüsü değişirse yalnızca `driver.ts` değişir.
-- **Şema sürümü:** Migration'lar `PRAGMA user_version` ile izlenir.
+- **Requirement:** Node `>=22.13` (`node:sqlite` is available without a flag from this version on). It is declared with `engines` in `package.json`; `doctor` checks the Node version and shows an upgrade command if it is too old. qa-core also checks it at startup and exits with a clear error.
+- **Experimental warning:** In Node 22, loading `node:sqlite` prints an `ExperimentalWarning`. qa-core silences only this warning (type `ExperimentalWarning` with a SQLite message); it does not touch other warnings. To do this, the module is loaded lazily after the filter is installed.
+- **Concurrency:** When the connection is opened, `journal_mode=WAL`, `busy_timeout=5000` and `foreign_keys=ON` are set. Writes are done inside `BEGIN IMMEDIATE` transactions; parallel runners can write at the same time.
+- **Repository layer:** Tools do not see SQL. `db/driver.ts` provides a small `SqlDatabase` interface (`exec`, `run`, `get`, `all`, `transaction`), and `db/repositories.ts` works on top of it. If the SQLite driver changes, only `driver.ts` changes.
+- **Schema version:** Migrations are tracked with `PRAGMA user_version`.
 
-**Depolama:** Projenin altındaki `.paritest/` klasörü. `.gitignore`'a eklenmesi önerilir.
+**Storage:** The `.paritest/` folder under the project. Adding it to `.gitignore` is recommended.
 
 ```
 .paritest/
 ├── paritest.db                # SQLite
-├── config.yaml                # proje ayarları (bkz. §5.3)
-├── specs/*.yaml               # spec'ler burada da durabilir (git'e girmesi önerilir)
+├── config.yaml                # project settings (see §5.3)
+├── specs/*.yaml               # specs can also live here (committing them to git is recommended)
 └── runs/<runId>/
     ├── evidence/<evidenceId>.{png,json,txt}
-    ├── trace.jsonl            # hook'un yazdığı ham tool çağrıları
+    ├── trace.jsonl            # raw tool calls written by the hook
     ├── replay/{web.spec.ts, android.yaml, ios.yaml}
     └── report.{md,html,junit.xml}
 ```
 
-### 5.0 Driver gateway (paralelliğin ve izlenebilirliğin temeli)
+### 5.0 Driver gateway (the foundation of parallelism and traceability)
 
-qa-core, MCP **sunucusu** olmasının yanında, sürücü MCP'lerinin **istemcisi** de olur (`@modelcontextprotocol/sdk` Client + stdio transport).
+In addition to being an MCP **server**, qa-core is also a **client** of the driver MCPs (`@modelcontextprotocol/sdk` Client + stdio transport).
 
 ```
-runner ajanı ──driver_call(leaseId, tool, args)──▶ qa-core
-                                                     │  lease → alt süreç tablosu
+runner agent ──driver_call(leaseId, tool, args)──▶ qa-core
+                                                     │  lease → subprocess table
                                                      ├─▶ playwright-mcp #1 (--isolated)  ← web lease A
                                                      ├─▶ playwright-mcp #2 (--isolated)  ← web lease B
                                                      ├─▶ mobile-mcp #1 (emulator-5554)   ← android lease
                                                      └─▶ mobile-mcp #2 (iOS sim, CI)     ← ios lease
 ```
 
-- `device_lease` çağrısı ilgili sürücü alt sürecini başlatır, mobilde cihazı o sürece sabitler ve `leaseId` döner. `device_release` alt süreci kapatır. TTL dolunca qa-core alt süreci kendisi temizler.
-- **`driver_tools(leaseId)`**, alt sürecin tool listesini ve şemalarını döner. Runner işe bunu okuyarak başlar, böylece sürücüdeki tool adları değişse bile prompt'lar bozulmaz.
-- **`driver_call(leaseId, tool, args)`**, çağrıyı ilgili alt sürece iletir ve sonucu döner. Bunu yaparken üç şeyi kendisi yapar:
-  - **İzleme:** Her çağrıyı `trace.jsonl` dosyasına `leaseId`, `specId` ve `stepId` ile kaydeder. Bu yüzden ayrı bir trace hook'una gerek kalmaz. Paralel run'larda hangi çağrının kime ait olduğu da karışmaz.
-  - **Güvenlik:** Navigasyon çağrılarında hedef URL'yi `allowedHosts` listesine göre kontrol eder ve liste dışındaysa çağrıyı reddeder.
-  - **Kanıt:** Ekran görüntüsü ya da snapshot döndüren çağrılarda sonucu otomatik olarak `evidence` tablosuna ekler.
-- **Playwright sürücüsü (pin `@playwright/mcp@0.0.86`, doğrulandı):** Lease başına `node <bin> --isolated --headless --browser <profil> --output-dir <run>/driver/<leaseId> --snapshot-mode none --caps testing` başlatılır (yedek: `npx -y @playwright/mcp@0.0.86 …`); çalışma klasörü de lease klasörüdür. Açılış `node` ile ~0.45 sn, `npx.cmd` ile ~2–2.5 sn; boşta ~100 MB, ilk sayfadan sonra Chrome ile ~600 MB.
-- **Element hedefleme:** Playwright MCP'nin `target` argümanı snapshot ref'inin (`e7`) yanında doğrudan locator da kabul eder. Runner spec hedefini önceliğe göre çevirir: `testId` → `getByTestId('…')`, `accessibilityLabel` → `getByLabel('…')`, `role+name` → `getByRole('…', { name })`, `text` → `getByText('…')`. Snapshot `data-testid` göstermez; bekleme ve okuma `browser_evaluate` ile yapılır.
-- **Kanıt ve context maliyeti:** `browser_take_screenshot` görüntüyü base64 döndürür; gateway onu kanıt olarak kaydeder ve runner'a görüntü yerine kısa bir not döner (runner görsel karar vermez, görüntüyü oracle kanıttan okur). `filename` argümanı silinir, çünkü verilirse görüntü yanıtta gelmez.
-- **Tarayıcı kanalları:** `web` / `web:desktop-chrome` kurulu Google Chrome'u kullanır; `web:pixel-chrome` Playwright Chromium'u, `web:iphone-webkit` Playwright WebKit'i kullanır ve bunlar ilk kullanımda indirilir (WebKit ~63 MB).
-- **Ek savunma (kullanılmıyor):** `--allowed-origins` uygulamanın üçüncü taraf kaynaklarını da (CDN, font) engellediği ve kendi yardım metninde "güvenlik sınırı değildir" dendiği için kullanılmaz; host guard gateway'dedir. Tıklama sonrası dış hosta yönlendirme bu guard'a takılmaz; M2'de `browser_tabs`/URL kontrolüyle ele alınacak.
-- **Cihaz sabitleme:** Pinlenen `mobile-mcp@1.0.20` sürümünde cihaz global bir durum değildir; her tool çağrısı zorunlu bir `device` parametresi alır. Gateway bu parametreyi lease'in `deviceId`'si ile **üzerine yazar**, böylece runner yanlışlıkla başka bir cihazı süremez. Lease başına ayrı süreç yine de korunur (izolasyon, çökme sınırı, trace eşlemesi).
-- **Karşılığı:** Runner, sürücü tool'larını tipli MCP tool'ları olarak değil, genel bir `driver_call` üzerinden kullanır. Bu bir miktar ergonomi kaybıdır. `driver_tools` çıktısı ve `platform-quirks` skill'indeki "sık kullanılan çağrılar" tablosu bunu telafi eder.
+- The `device_lease` call starts the corresponding driver subprocess, pins the device to that process on mobile, and returns a `leaseId`. `device_release` shuts the subprocess down. When the TTL expires, qa-core cleans up the subprocess itself.
+- **`driver_tools(leaseId)`** returns the subprocess's tool list and schemas. The runner starts its work by reading this, so the prompts do not break even if the tool names in the driver change.
+- **`driver_call(leaseId, tool, args)`** forwards the call to the corresponding subprocess and returns the result. While doing so, it does three things itself:
+  - **Tracing:** It records every call in the `trace.jsonl` file with `leaseId`, `specId` and `stepId`. That is why a separate trace hook is not needed. In parallel runs, which call belongs to whom does not get mixed up either.
+  - **Security:** For navigation calls, it checks the target URL against the `allowedHosts` list and rejects the call if the URL is outside the list.
+  - **Evidence:** For calls that return a screenshot or a snapshot, it automatically adds the result to the `evidence` table.
+- **Playwright driver (pin `@playwright/mcp@0.0.86`, verified):** Per lease, `node <bin> --isolated --headless --browser <profile> --output-dir <run>/driver/<leaseId> --snapshot-mode none --caps testing` is started (fallback: `npx -y @playwright/mcp@0.0.86 …`); the working directory is also the lease folder. Startup takes ~0.45 s with `node` and ~2–2.5 s with `npx.cmd`; ~100 MB when idle, ~600 MB with Chrome after the first page.
+- **Element targeting:** Playwright MCP's `target` argument accepts a locator directly, in addition to a snapshot ref (`e7`). The runner converts the spec target by priority: `testId` → `getByTestId('…')`, `accessibilityLabel` → `getByLabel('…')`, `role+name` → `getByRole('…', { name })`, `text` → `getByText('…')`. The snapshot does not show `data-testid`; waiting and reading are done with `browser_evaluate`.
+- **Evidence and context cost:** `browser_take_screenshot` returns the image as base64; the gateway records it as evidence and returns a short note to the runner instead of the image (the runner does not make visual decisions; the oracle reads the image from the evidence). The `filename` argument is removed, because if it is given, the image does not come back in the response.
+- **Browser channels:** `web` / `web:desktop-chrome` use the installed Google Chrome; `web:pixel-chrome` uses Playwright Chromium and `web:iphone-webkit` uses Playwright WebKit, and these are downloaded on first use (WebKit ~63 MB).
+- **Extra defense (not used):** `--allowed-origins` is not used, because it also blocks the app's third-party resources (CDN, fonts) and its own help text says it "is not a security boundary"; the host guard lives in the gateway. A redirect to an external host after a click is not caught by this guard; it will be handled in M2 with a `browser_tabs`/URL check.
+- **Device pinning:** In the pinned version `mobile-mcp@1.0.20`, the device is not global state; every tool call takes a required `device` parameter. The gateway **overwrites** this parameter with the lease's `deviceId`, so a runner cannot accidentally drive another device. A separate process per lease is still kept (isolation, crash boundary, trace mapping).
+- **Trade-off:** The runner uses the driver tools not as typed MCP tools but through a generic `driver_call`. This is some loss of ergonomics. The `driver_tools` output and the "frequently used calls" table in the `platform-quirks` skill compensate for it.
 
-### 5.1 Veri modeli (SQLite)
+### 5.1 Data model (SQLite)
 
-| Tablo | Alanlar (özet) |
+| Table | Fields (summary) |
 |---|---|
-| `specs` | id, title, version, hash (kanonik JSON'un sha256'sı; biçim ve anahtar sırası değişse de aynı kalır), yaml, platforms, tags, updated_at |
+| `specs` | id, title, version, hash (sha256 of the canonical JSON; it stays the same even if formatting and key order change), yaml, platforms, tags, updated_at |
 | `runs` | id, created_at, mode (`agentic` / `replay` / `explore`), status (`created` / `running` / `finished` / `error`), spec_ids, platforms, finished_at |
-| `leases` | id, device_id, platform, run_id, acquired_at, expires_at, released_at. **Mutex DB seviyesinde:** `released_at IS NULL` olan satırlarda `device_id` üzerinde kısmi unique index |
+| `leases` | id, device_id, platform, run_id, acquired_at, expires_at, released_at. **Mutex at the DB level:** a partial unique index on `device_id` for rows where `released_at IS NULL` |
 | `targets` | run_id, spec_id, platform, device_id, status (`queued` / `running` / `completed` / `blocked` / `error`) |
 | `steps` | run_id, spec_id, platform, step_id, attempt, action, status, started_at, duration_ms, note |
 | `evidence` | id, run_id, spec_id, platform, step_id, kind (`screenshot` / `a11y_tree` / `console` / `network` / `logcat` / `video` / `observation`), path, sha256, meta |
 | `observations` | run_id, spec_id, platform, step_id, key, raw_value, normalized_value, evidence_id |
-| `verdicts` | run_id, spec_id, platform, assertion_id, verdict (`pass` / `fail` / `inconclusive`), confidence, reasoning, evidence_ids. **`CHECK (json_array_length(evidence_ids) > 0)`**: kanıtsız verdict DB seviyesinde de yazılamaz |
+| `verdicts` | run_id, spec_id, platform, assertion_id, verdict (`pass` / `fail` / `inconclusive`), confidence, reasoning, evidence_ids. **`CHECK (json_array_length(evidence_ids) > 0)`**: a verdict without evidence cannot be written at the DB level either |
 | `diffs` | run_id, spec_id, key, values_by_platform (json), kind, expected (bool), analyst_note |
 | `findings` | id, run_id, category, severity, title, body_md, linked_verdicts, linked_diffs |
 | `flake_history` | spec_id, platform, step_id, run_id, outcome |
 
-### 5.2 Tool listesi
+### 5.2 Tool list
 
 **Spec**
 - `spec_list(tags?)`, `spec_get(id)`
-- `spec_validate(yaml)`: JSON Schema ve anlam kontrolleri (step id'leri benzersiz mi, `observe` anahtarları parity'de kullanılıyor mu).
-- `spec_save(yaml | path)`: önce doğrular, sonra versiyonlar. Aynı içerik `unchanged` döner; içerik değiştiyse `version` artırılmak zorundadır, geçmiş `spec_versions` tablosunda tutulur. `path` yalnızca proje klasörünün içinden okunur. `spec_validate` de `path` kabul eder.
+- `spec_validate(yaml)`: JSON Schema and semantic checks (are the step ids unique, are the `observe` keys used in parity).
+- `spec_save(yaml | path)`: validates first, then versions. Identical content returns `unchanged`; if the content changed, `version` must be incremented, and the history is kept in the `spec_versions` table. `path` is read only from inside the project folder. `spec_validate` also accepts `path`.
 
-**Run ve cihaz**
-- `run_create(specIds, platforms, mode = agentic)` → `{ runId, runDir, targets[], skipped[] }`: spec'in desteklediği her (spec × platform) için `queued` bir target açar. Spec'te çıplak `web` yazıyorsa `web:*` profillerini kapsar. Desteklenmeyen kombinasyonlar `skipped` içinde döner, hiç target yoksa ya da bilinmeyen bir spec id'si varsa hata verir. `runId` zamana göre sıralanır: `run_YYYYMMDD-HHMMSS_xxxxxx`.
-- `device_list(platform?)`: adb cihaz ve emülatörleri, Playwright tarayıcıları, (macOS'ta) simctl listesi.
-- `device_lease(runId, platform, deviceId?, ttlSec)` / `device_release(leaseId)`: **mutex.** Aynı emülatörü iki ajan aynı anda süremez. Kiralama, o lease'e özel sürücü alt sürecini de başlatır (§5.0).
-- `driver_tools(leaseId)`, `driver_call(leaseId, tool, args, { specId, stepId })`: sürücü gateway'i.
+**Run and device**
+- `run_create(specIds, platforms, mode = agentic)` → `{ runId, runDir, targets[], skipped[] }`: opens a `queued` target for every (spec × platform) the spec supports. If the spec says bare `web`, it covers the `web:*` profiles. Unsupported combinations are returned in `skipped`; if there is no target at all or there is an unknown spec id, it returns an error. `runId` sorts by time: `run_YYYYMMDD-HHMMSS_xxxxxx`.
+- `device_list(platform?)`: adb devices and emulators, Playwright browsers, and (on macOS) the simctl list.
+- `device_lease(runId, platform, deviceId?, ttlSec)` / `device_release(leaseId)`: **mutex.** Two agents cannot drive the same emulator at the same time. Leasing also starts the driver subprocess dedicated to that lease (§5.0).
+- `driver_tools(leaseId)`, `driver_call(leaseId, tool, args, { specId, stepId })`: the driver gateway.
 - `run_status(runId)`, `run_finish(runId)`
 
-**Kayıt (runner'lar kullanır)**
-- `step_record(runId, specId, platform, stepId, action, status, note, evidenceIds[])`: `done` en az bir kanıt ister; kanıtlar aynı target'a ait olmalıdır. Deneme numarası otomatik artar. Target durumu her adımın son denemesinden türetilir (`on_fail: stop` olan bir adım `blocked`/`error` ise target da öyle; hepsi `done`/`skipped` ise `completed`).
-- `evidence_attach(runId, specId, platform, stepId, kind, path | inlineText)`: dosyayı run klasörüne kopyalar, hash'ler ve `evidenceId` döner. `path` yalnızca proje klasörünün içinden kabul edilir.
-- `observe(runId, specId, platform, stepId, key, rawValue, evidenceId)`: spec'in `observe` alanındaki değerleri kaydeder ve normalize eder (fiyat, tarih, boşluk, büyük/küçük harf, yerel ayar).
+**Recording (used by the runners)**
+- `step_record(runId, specId, platform, stepId, action, status, note, evidenceIds[])`: `done` requires at least one piece of evidence; the evidence must belong to the same target. The attempt number increments automatically. The target status is derived from the last attempt of each step (if a step with `on_fail: stop` is `blocked`/`error`, so is the target; if all are `done`/`skipped`, it is `completed`).
+- `evidence_attach(runId, specId, platform, stepId, kind, path | inlineText)`: copies the file into the run folder, hashes it and returns an `evidenceId`. `path` is accepted only from inside the project folder.
+- `observe(runId, specId, platform, stepId, key, rawValue, evidenceId)`: records and normalizes the values in the spec's `observe` field (price, date, whitespace, upper/lower case, locale).
 
-**Karar (oracle ve analist kullanır)** — M3'te uygulandı
-- `evidence_list(runId, specId, platform, stepIds?)`: oracle'ın tek bilgi kaynağı. Adım durumları, gözlemler ve kanıtlar (metin kanıtı satır içi, ekran görüntüsü mutlak yol ile) döner; **runner notları bilerek verilmez**.
-- `verdict_set(..., verdict, confidence, reasoning, evidenceIds[])`: **`evidenceIds` boşsa reddedilir.** Kanıtsız `pass` verilemez. Kanıtların aynı target'a ait olması ve en az birinin assertion'ın `evidence_from` adımlarından gelmesi zorunludur. Aynı assertion yeniden değerlendirilirse karar güncellenir.
-- `parity_diff(runId, specId?)`: adımları step id'ye göre hizalar, normalize edilmiş observation ve adım durumu farklarını çıkarır, spec'teki `expected_differences` kurallarını uygular. Kurallar: `may_differ`, `may_be_absent`, `same_currency`, `same_currency_and_tier` (para birimi ve dönem aynı, tutar farklı olabilir), `case_insensitive`, `whitespace_insensitive`. Kuralın `platforms` kapsamı dışındaki platformlar kendi aralarında aynı olmalıdır; çıplak `web` bütün web profillerini kapsar. Farklar deterministik id'lerle (`df_` + hash(run, spec, key)) saklanır; yeniden hesaplamada analist notları korunur, kaybolan farklar silinir. Her fark rapor için tek cümlelik bir açıklama taşır.
-- `diff_annotate(diffId, expected, note)`: analistin kararı spec kuralını o fark için geçersiz kılar.
-- **Gözlem tipi `visibility`** (M3): `visible` / `clipped` (çizilmiş ama sayfa genişliğine sığmıyor) / `hidden` / `absent`. `presence` yalnızca var/yok'a bakar; mobilde taşan bir kontrolü `visibility` yakalar.
+**Decision (used by the oracle and the analyst)** — implemented in M3
+- `evidence_list(runId, specId, platform, stepIds?)`: the oracle's only source of information. Returns step statuses, observations and evidence (text evidence inline, screenshots by absolute path); **runner notes are deliberately not returned**.
+- `verdict_set(..., verdict, confidence, reasoning, evidenceIds[])`: **rejected if `evidenceIds` is empty.** A `pass` cannot be given without evidence. The evidence must belong to the same target, and at least one item must come from the assertion's `evidence_from` steps. If the same assertion is evaluated again, the verdict is updated.
+- `parity_diff(runId, specId?)`: aligns steps by step id, extracts differences in normalized observations and step statuses, and applies the spec's `expected_differences` rules. Rules: `may_differ`, `may_be_absent`, `same_currency`, `same_currency_and_tier` (currency and period are the same, the amount may differ), `case_insensitive`, `whitespace_insensitive`. Platforms outside a rule's `platforms` scope must be the same among themselves; bare `web` covers all web profiles. Diffs are stored with deterministic ids (`df_` + hash(run, spec, key)); on recomputation, analyst notes are kept and diffs that disappear are deleted. Each diff carries a one-sentence explanation for the report.
+- `diff_annotate(diffId, expected, note)`: the analyst's decision overrides the spec rule for that diff.
+- **Observation type `visibility`** (M3): `visible` / `clipped` (drawn but does not fit the page width) / `hidden` / `absent`. `presence` looks only at present/absent; `visibility` catches a control that overflows on mobile.
 
-**Triage, flake, rapor, export, import**
+**Triage, flake, report, export, import**
 - `flake_score(specId, platform, stepId?)`
 - `finding_create(...)`
-- `report_render(runId, format: md | html)` (junit M4'te): **html** tek dosyadır; ekran görüntüleri gömülüdür. Satırlar adımlar, sütunlar platformlar, hücreler o adımın `after` ekran görüntüsü (dikey telefon görüntüleri üstten kırpılır, tıklayınca tamamı açılır). Gerçek bir farkın olduğu hücre kırmızı çerçeve ve tek cümlelik açıklama alır. Çerçeve, değeri **bozulmuş** platformlara gider (absent < hidden < clipped < değer): hata çoğunluktaysa da (iki telefonda taşan buton) doğru hücreler işaretlenir; saf değer farkında azınlık işaretlenir. Uygulamadan gelen her metin HTML-escape edilir.
-- `replay_export(runId, specId, platform)`: `trace.jsonl` ve spec'ten Playwright `.spec.ts` ya da Maestro `.yaml` üretir.
-- `run_import(runId, platform, reportPath, format: maestro | junit | playwright-json)`: **CI'da koşan iOS (veya başka platform) sonuçlarını aynı run'a ekler.** iOS'un parity diff'e girebilmesinin yolu budur.
+- `report_render(runId, format: md | html)` (junit in M4): **html** is a single file; screenshots are embedded. Rows are steps, columns are platforms, and cells are that step's `after` screenshot (portrait phone screenshots are cropped from the top; clicking opens the full image). A cell with a real diff gets a red border and a one-sentence explanation. The border goes to the platforms whose value is **broken** (absent < hidden < clipped < value): even when the defect is in the majority (a button overflowing on two phones), the correct cells are marked; in a pure value diff, the minority is marked. Every piece of text coming from the app is HTML-escaped.
+- `replay_export(runId, specId, platform)`: generates a Playwright `.spec.ts` or a Maestro `.yaml` from `trace.jsonl` and the spec.
+- `run_import(runId, platform, reportPath, format: maestro | junit | playwright-json)`: **adds iOS (or other platform) results run in CI to the same run.** This is how iOS can enter the parity diff.
 
-### 5.3 Proje konfigürasyonu: `.paritest/config.yaml`
+### 5.3 Project configuration: `.paritest/config.yaml`
 
 ```yaml
 app:
@@ -276,7 +277,7 @@ app:
   android: { package: "com.elif.demo", launchActivity: ".MainActivity" }
   ios:     { bundleId: "com.elif.demo" }
 testability:
-  selectorPriority: [testId, accessibilityLabel, role+name, text]   # text en son çare
+  selectorPriority: [testId, accessibilityLabel, role+name, text]   # text is the last resort
   testIdConvention: "kebab-case; RN testID → iOS accessibilityIdentifier / Android resource-id / web data-testid"
 safety:
   allowedHosts: ["localhost", "127.0.0.1", "staging.example.com"]
@@ -288,45 +289,45 @@ budgets:
 
 ---
 
-## 6. Test spec DSL'i
+## 6. Test spec DSL
 
-Spec **niyet seviyesinde** yazılır: "Premium'a geç butonuna dokun". Hedef için ipuçları (`testId`, metin) verilir, platforma özel notlar `platform_overrides` altına gider. Step id'leri üç platformda da aynıdır ve parity hizalaması bu id'lerle yapılır.
+A spec is written **at the intent level**: "Tap the Go Premium button". Hints for the target (`testId`, text) are given, and platform-specific notes go under `platform_overrides`. Step ids are the same on all three platforms, and parity alignment is done with these ids.
 
 ```yaml
 id: paywall-monthly-purchase
-title: Aylık abonelik satın alma
+title: Monthly subscription purchase
 version: 1
 platforms: [web, android, ios]
 tags: [subscription, smoke]
 
 preconditions:
   fresh_install: true
-  user: { kind: new, email: "qa+{{run_id}}@example.com" }   # her run'a izole kullanıcı
-  setup_api:                                                # opsiyonel: backend'i hazırlayan çağrılar
+  user: { kind: new, email: "qa+{{run_id}}@example.com" }   # isolated user per run
+  setup_api:                                                # optional: calls that prepare the backend
     - { method: POST, url: "{{web.baseUrl}}/__test__/reset", body: { email: "{{user.email}}" } }
 
 steps:
   - id: open-paywall
-    intent: "Ana ekrandaki 'Premium'a geç' butonuna dokun"
-    target: { testId: "upgrade-button", text: "Premium'a geç" }
+    intent: "Tap the 'Go Premium' button on the home screen"
+    target: { testId: "upgrade-button", text: "Go Premium" }
     expect:
       - visible: { testId: "paywall" }
         timeout_ms: 8000
 
   - id: read-plans
-    intent: "Paywall'daki plan bilgilerini oku"
+    intent: "Read the plan details on the paywall"
     observe:
       monthly_price:  { testId: "plan-monthly-price", type: price }
       trial_text:     { testId: "plan-monthly-trial", type: text }
       restore_button: { testId: "restore-purchases", type: presence }
 
   - id: purchase
-    intent: "Aylık planı seç ve satın almayı tamamla"
+    intent: "Select the monthly plan and complete the purchase"
     target: { testId: "plan-monthly" }
     platform_overrides:
-      ios:     { note: "StoreKit sandbox onay sayfası çıkar; Subscribe/Onayla'ya bas" }
-      android: { note: "Google Play test ödeme diyaloğu; lisans test kullanıcısı gerekli" }
-      web:     { note: "Ödeme sağlayıcısının test modu ve yayımlanmış test kartı" }
+      ios:     { note: "The StoreKit sandbox confirmation sheet appears; press Subscribe/Confirm" }
+      android: { note: "Google Play test payment dialog; a license test user is required" }
+      web:     { note: "The payment provider's test mode and a published test card" }
     expect:
       - visible: { testId: "premium-badge" }
         timeout_ms: 20000
@@ -334,53 +335,53 @@ steps:
 
 assertions:
   - id: entitlement-active
-    check: "Satın alma sonrası premium özellik ekranı açılabiliyor"
+    check: "After the purchase, the premium feature screen can be opened"
     evidence_from: [purchase]
 
 parity:
   compare: [monthly_price, trial_text, restore_button, status]
   expected_differences:
     - key: monthly_price
-      rule: same_currency_and_tier     # mağaza fiyatı değişebilir, para birimi ve kademe aynı olmalı
-      reason: "Store fiyatları ülkeye/platforma göre farklılaşabilir"
+      rule: same_currency_and_tier     # the store price may change; the currency and tier must be the same
+      reason: "Store prices can differ by country/platform"
     - key: restore_button
       platforms: [web]
       rule: may_be_absent
-      reason: "Web'de restore akışı hesap üzerinden"
+      reason: "On web, the restore flow goes through the account"
 ```
 
-Şema `schema/spec.schema.json` dosyasında tutulur, `spec-authoring` skill'i ona referans verir. `examples/specs/` altında en az üç örnek olmalı: login, onboarding, paywall.
+The schema is kept in the `schema/spec.schema.json` file, and the `spec-authoring` skill references it. There must be at least three examples under `examples/specs/`: login, onboarding, paywall.
 
 ---
 
-## 7. Ajanlar
+## 7. Agents
 
-Plugin ajanlarında desteklenen frontmatter alanları: `name`, `description`, `model`, `effort`, `maxTurns`, `autoCompactWindow`, `tools`, `disallowedTools`, `skills`, `memory`, `background`, `omitClaudeMd`, `isolation`, `color`. **`hooks`, `mcpServers`, `permissionMode` ve `initialPrompt` plugin ajanlarında yok sayılır.** Bunlar plugin seviyesinde tanımlanmalı.
+Frontmatter fields supported in plugin agents: `name`, `description`, `model`, `effort`, `maxTurns`, `autoCompactWindow`, `tools`, `disallowedTools`, `skills`, `memory`, `background`, `omitClaudeMd`, `isolation`, `color`. **`hooks`, `mcpServers`, `permissionMode` and `initialPrompt` are ignored in plugin agents.** They must be defined at the plugin level.
 
-- **Adlandırma:** Alt klasörler desteklenir ve klasör adı namespace'e girer: `agents/runners/android.md` → `paritest:runners:android`. Frontmatter'daki `name` yalnızca son segmenti belirler ve `:` içeremez. Dokümanlardan biri `name`'i zorunlu sayar, diğeri dosya adına düşer; bu yüzden her ajan dosyasında `name` açıkça yazılır.
-- **`tools:` ve joker karakter:** `mcp__<server>__*` biçimi desteklenir (ör. `mcp__plugin_paritest_qa-core__*`). Yine de en az yetki ilkesi için ajanlarda tool'lar tek tek listelenir.
+- **Naming:** Subfolders are supported, and the folder name becomes part of the namespace: `agents/runners/android.md` → `paritest:runners:android`. The `name` in the frontmatter sets only the last segment and cannot contain `:`. One of the docs treats `name` as required, the other falls back to the file name; so every agent file states `name` explicitly.
+- **`tools:` and wildcards:** The `mcp__<server>__*` form is supported (e.g. `mcp__plugin_paritest_qa-core__*`). Still, for the principle of least privilege, tools are listed one by one in the agents.
 
-| Ajan | Model | Görev | Erişebildiği araçlar | Çıktı (schema) |
+| Agent | Model | Task | Tools it can access | Output (schema) |
 |---|---|---|---|---|
-| `planner` | opus | Özellik tarifi, PRD, ekran ya da kaynak koddan spec yazar. Repo'daki `testID`'leri ve route'ları tarar. | Read, Grep, Glob, `spec_validate`, `spec_save`, `spec_list` | `{ specIds[] }` |
-| `coordinator` | haiku | Kayıt işleri: run açma, cihaz kiralama ve iade, rapor üretme. | qa-core: `run_*`, `device_*`, `report_render`, `replay_export` | `{ runId, leases[] }` |
-| `runners:web` | sonnet | Tek bir spec'i tek bir tarayıcıda koşar, her adımı ve kanıtı kaydeder. | qa-core: `driver_tools`, `driver_call`, `spec_get`, `step_record`, `evidence_attach`, `observe` | `{ status, stepsRecorded, blockers[] }` |
-| `runners:android` | sonnet | Aynı işi emülatör veya cihaz üzerinde yapar (gateway arkasında mobile-mcp). | aynı qa-core araçları | aynı |
-| `runners:ios` | sonnet | Aynı işi iOS simülatöründe yapar (yalnızca macOS'ta veya CI'da). | aynı qa-core araçları | aynı |
-| `oracle` | opus | Assertion'ları **yalnızca kanıta bakarak** değerlendirir. Ekran görüntülerini Read ile açar. | Read, `spec_get`, `evidence` okuma, `verdict_set` | `{ verdicts[] }` |
-| `parity-analyst` | opus | `parity_diff` çıktısında gerçek hata ile beklenen farkı ayırır. | `parity_diff`, `diff_annotate`, Read | `{ realDiffs[], expectedDiffs[] }` |
-| `triage` | opus | Hatayı sınıflandırır: ürün hatası, test hatası, ortam sorunu ya da flaky. Gerekirse replay ile yeniden koşturur ve hata raporu yazar. | qa-core okuma, `flake_score`, `finding_create`, Bash (replay için) | `{ category, severity, reproSteps, bugReportMd }` |
-| `healer` | sonnet | Selector ya da akış değiştiği için kırılan spec'e **yama önerir**, kendisi uygulamaz. | `spec_get`, `spec_validate`, Read | `{ patch (unified diff), rationale }` |
+| `planner` | opus | Writes specs from a feature description, a PRD, a screen or source code. Scans the `testID`s and routes in the repo. | Read, Grep, Glob, `spec_validate`, `spec_save`, `spec_list` | `{ specIds[] }` |
+| `coordinator` | haiku | Bookkeeping: opening runs, leasing and returning devices, generating reports. | qa-core: `run_*`, `device_*`, `report_render`, `replay_export` | `{ runId, leases[] }` |
+| `runners:web` | sonnet | Runs a single spec in a single browser and records every step and piece of evidence. | qa-core: `driver_tools`, `driver_call`, `spec_get`, `step_record`, `evidence_attach`, `observe` | `{ status, stepsRecorded, blockers[] }` |
+| `runners:android` | sonnet | Does the same on an emulator or device (mobile-mcp behind the gateway). | the same qa-core tools | the same |
+| `runners:ios` | sonnet | Does the same on the iOS simulator (only on macOS or in CI). | the same qa-core tools | the same |
+| `oracle` | opus | Evaluates assertions **by looking only at the evidence**. Opens screenshots with Read. | Read, `spec_get`, `evidence` reads, `verdict_set` | `{ verdicts[] }` |
+| `parity-analyst` | opus | Separates real defects from expected differences in the `parity_diff` output. | `parity_diff`, `diff_annotate`, Read | `{ realDiffs[], expectedDiffs[] }` |
+| `triage` | opus | Classifies the failure: product bug, test bug, environment issue or flaky. If needed, re-runs it with replay and writes a bug report. | qa-core reads, `flake_score`, `finding_create`, Bash (for replay) | `{ category, severity, reproSteps, bugReportMd }` |
+| `healer` | sonnet | **Proposes a patch** for a spec that broke because a selector or flow changed; does not apply it itself. | `spec_get`, `spec_validate`, Read | `{ patch (unified diff), rationale }` |
 
-### Kesin kurallar (her ajanın prompt'unda yer alır)
+### Hard rules (included in every agent's prompt)
 
-- **Runner verdict vermez.** Yalnızca "adımı uygulayabildim / uygulayamadım" bilgisini kaydeder. Her eylemden önce ve sonra ekran görüntüsü ile a11y tree kanıtı ekler.
-- Bir adım 3 denemede yapılamazsa `blocked` olarak kaydedilir, spec'in `on_fail` kuralına göre durulur ya da devam edilir.
-- **Oracle, runner'ın anlatımını görmez.** Önüne yalnızca spec, assertion'lar ve evidence id'leri gelir. Kanıt yetersizse cevap `inconclusive` olur, tahminle `pass` verilmez.
-- Hiçbir ajan `allowedHosts` dışına çıkmaz, gerçek ödeme yapmaz, yalnızca sandbox ve test modunu kullanır.
-- Sistem diyalogları (izinler, bildirim izni, iOS alert'leri) `platform-quirks` skill'indeki tabloya göre ele alınır.
+- **The runner does not give verdicts.** It records only "I could / could not perform the step". Before and after every action, it attaches screenshot and a11y tree evidence.
+- If a step cannot be performed in 3 attempts, it is recorded as `blocked`, and the run stops or continues according to the spec's `on_fail` rule.
+- **The oracle does not see the runner's narrative.** It is given only the spec, the assertions and the evidence ids. If the evidence is insufficient, the answer is `inconclusive`; a `pass` is not given on a guess.
+- No agent goes outside `allowedHosts` or makes real payments; agents use only sandbox and test mode.
+- System dialogs (permissions, notification permission, iOS alerts) are handled according to the table in the `platform-quirks` skill.
 
-### Örnek ajan dosyası: `agents/runners/android.md`
+### Example agent file: `agents/runners/android.md`
 
 ```markdown
 ---
@@ -388,7 +389,6 @@ name: android
 description: Executes exactly one paritest spec on a leased Android device via mobile-mcp and records every step, observation and piece of evidence in qa-core. Never judges pass/fail. Use only inside paritest runs.
 model: sonnet
 maxTurns: 80
-skills: [platform-quirks, spec-authoring]
 tools: Read, mcp__plugin_paritest_qa-core__spec_get, mcp__plugin_paritest_qa-core__driver_tools, mcp__plugin_paritest_qa-core__driver_call, mcp__plugin_paritest_qa-core__step_record, mcp__plugin_paritest_qa-core__evidence_attach, mcp__plugin_paritest_qa-core__observe
 ---
 You are the Android runner for paritest. Input: runId, specId, leaseId.
@@ -404,41 +404,43 @@ You are the Android runner for paritest. Input: runId, specId, leaseId.
 4. Return JSON: { status, stepsRecorded, blockers[] }.
 ```
 
-Runner'lar yalnızca qa-core tool'larını gördüğü için `tools:` listesi kısa ve sabit kalır, joker karakter gerekmez.
+Because the runners see only qa-core tools, the `tools:` list stays short and fixed, and no wildcard is needed.
 
-> **Doğrulanmadı:** Bir plugin ajanının `skills:` listesinde aynı plugin'in skill'ine düz adla mı (`platform-quirks`) yoksa namespace'li adla mı (`paritest:platform-quirks`) başvurulacağı dokümante edilmemiştir; bulunamayan skill sessizce atlanıp debug log'a yazılır. M1'de debug log ile denenip buraya işlenecek. O zamana kadar ajan dosyalarında `skills:` alanı kullanılmıyor.
+> **Not verified:** It is not documented whether a plugin agent's `skills:` list should refer to a skill of the same plugin by its plain name (`platform-quirks`) or by its namespaced name (`paritest:platform-quirks`); a skill that cannot be found is silently skipped and written to the debug log. This will be tried in M1 with the debug log and recorded here. Until then, the `skills:` field is not used in the agent files.
 
 ---
 
-## 8. Orkestrasyon: workflows
+## 8. Orchestration: workflows
 
-Workflow'lar, plugin'in `workflows/` klasöründeki JS script'leridir (plugin formatı bu klasörü destekler; `plugin.json`'daki `workflows` alanı varsayılan taramanın yerini alır). `meta.name` değeri `run` olan script `/paritest:run` olarak çalışır. `agent()`, `pipeline()`, `parallel()`, `phase()`, `log()`, `workflow()` fonksiyonları ve `args`, `budget` global'leri kullanılabilir.
+Workflows are JS scripts in the plugin's `workflows/` folder (the plugin format supports this folder; the `workflows` field in `plugin.json` replaces the default scan). The script whose `meta.name` value is `run` runs as `/paritest:run`. The functions `agent()`, `pipeline()`, `parallel()`, `phase()`, `log()`, `workflow()` and the globals `args`, `budget` are available.
 
-**`agent(prompt, opts)` seçenekleri (doğrulandı):** `label`, `phase`, `schema`, `model`, `effort`, `isolation: 'worktree'`, `agentType`. Plugin ajanı `agentType: 'paritest:runners:web'` ile seçilir (Agent tool'uyla aynı kayıt). `schema` verilirse dönüş doğrulanmış bir nesnedir; ajan atlanır ya da ölürse `null` döner. `pipeline(items, ...stages)` stage'leri `(prevResult, originalItem, index)` alır, async fonksiyon kabul eder ve aşamalar arasında bariyer yoktur. Pipeline içinde global `phase()` yerine `opts.phase` kullanılır.
+**`agent(prompt, opts)` options (verified):** `label`, `phase`, `schema`, `model`, `effort`, `isolation: 'worktree'`, `agentType`. A plugin agent is selected with `agentType: 'paritest:runners:web'` (the same registry as the Agent tool). If `schema` is given, the return value is a validated object; if the agent is skipped or dies, it returns `null`. The stages of `pipeline(items, ...stages)` receive `(prevResult, originalItem, index)`, accept async functions, and there is no barrier between stages. Inside a pipeline, `opts.phase` is used instead of the global `phase()`.
 
-Bilinmesi gereken kısıtlar:
+Constraints to be aware of:
 
-- Çalışma sırasında kullanıcıdan girdi alınamaz.
-- Script düz JavaScript'tir (TypeScript değil). Dosya sistemine, shell'e ve Node.js API'lerine erişemez. Bu işleri ajanlar yapar.
-- `Date.now()`, `Math.random()` ve argümansız `new Date()` hata fırlatır (resume'u bozarlar).
-- `meta` saf bir literal olmalıdır; `meta.phases` başlıkları `phase()` çağrılarıyla birebir eşleşir.
-- Eşzamanlı ajan sayısı `min(16, CPU sayısı - 2)` ile sınırlıdır, fazlası kuyrukta bekler. Workflow başına en fazla 1000 ajan, `parallel()`/`pipeline()` başına en fazla 4096 öğe.
-- İzin kuralı olarak `Workflow` (hepsi) ve `Workflow(<name>)` dokümante edilmiştir. Plugin workflow'ları için namespace'li biçim **çalışıyor** (M2'de doğrulandı): `/paritest:qa` skill'inin `allowed-tools` alanındaki `Workflow(paritest:run)`, `claude -p` oturumunda `Workflow({ name: "paritest:run" })` çağrısına izin penceresi ya da red olmadan izin verdi.
+- No input can be taken from the user during execution.
+- The script is plain JavaScript (not TypeScript). It cannot access the file system, the shell or Node.js APIs. The agents do this work.
+- `Date.now()`, `Math.random()` and `new Date()` without arguments throw an error (they break resume).
+- `meta` must be a pure literal; the `meta.phases` titles match the `phase()` calls one to one.
+- The number of concurrent agents is limited to `min(16, CPU count - 2)`; the rest wait in a queue. At most 1000 agents per workflow, and at most 4096 items per `parallel()`/`pipeline()`.
+- As permission rules, `Workflow` (all) and `Workflow(<name>)` are documented. For plugin workflows, the namespaced form **works** (verified in M2): `Workflow(paritest:run)` in the `allowed-tools` field of the `/paritest:qa` skill allowed the `Workflow({ name: "paritest:run" })` call in a `claude -p` session without a permission prompt or a denial.
 
-Bu yüzden zaman damgası ya da id gibi değerler ya `args` üzerinden gelir ya da qa-core'dan (coordinator ajanı aracılığıyla) alınır.
+That is why values such as timestamps or ids either come in through `args` or are obtained from qa-core (through the coordinator agent).
 
-### `workflows/run.js` — v0.1'de uygulanan biçim (M2)
+### `workflows/run.js` — the form implemented in v0.1 (M2–M3)
 
-v0.1'de oracle, parity ve triage henüz olmadığı için workflow üç fazdır: **Setup → Execute → Report**. Argümanlar: `{ specs: [yol | id], platforms?: [...], baseUrl, maxParallel? }`.
+In v0.1 the workflow has five phases: **Setup → Execute → Verify → Parity → Report** (triage arrives in M4). Arguments: `{ specs: [path | id], platforms?: [...], baseUrl, maxParallel? }`.
 
-- **Setup** (`paritest:coordinator`): spec'leri kaydeder, run'ı açar ve **her target (spec × platform) için ayrı bir lease** alır. Her spec temiz, izole bir tarayıcıda başlar.
-- **Execute** (`paritest:runners:web`): her lease için bir runner. Target'lar paralel koşar ama aynı anda en fazla `maxParallel` (varsayılan 4) tanesi; ölçüme göre her tarayıcı ~0.3–0.65 GB tutuyor (PLAN §3.7). Script, bariyersiz küçük bir `mapLimit` ile bunu sınırlar. Ölen ya da `null` dönen runner `error` olarak işaretlenir, hata yakalanır ve akış devam eder.
-- **Report** (`paritest:coordinator`): her zaman çalışır. Lease'leri bırakır, `run_finish` çağırır (bu da run'da açık kalan her lease'i kapatır, yani çöken bir runner tarayıcı bırakmaz) ve md raporu üretir.
-- Script'in mantığı sahte `agent()`, `phase()` ve `log()` ile birim testinde koşturulur (`test/workflow-run.test.ts`): akış sırası, eşzamanlılık sınırı, runner hatasında raporun yine üretilmesi, hatalı argümanlar.
+- **Setup** (`paritest:coordinator`): saves the specs, opens the run and takes **a separate lease for each target (spec × platform)**. Each spec starts in a clean, isolated browser.
+- **Execute** (`paritest:runners:web`): one runner per lease. Targets run in parallel, but at most `maxParallel` (default 4) at a time; by measurement, each browser holds ~0.3–0.65 GB (PLAN §3.7). The script limits this with a small barrier-free `mapLimit`. A runner that dies or returns `null` is marked `error`; the error is caught and the flow continues.
+- **Verify** (`paritest:oracle`): one oracle per target, started as soon as that target's runner finishes (no barrier). It gets ids only, never the runner's result or blockers.
+- **Parity** (`paritest:parity-analyst`): one analyst per spec that ran on two or more platforms, after all of that spec's targets are done (this is the one barrier: the comparison needs every platform).
+- **Report** (`paritest:coordinator`): always runs. Releases the leases, calls `run_finish` (which also closes every lease still open in the run, so a crashed runner does not leave a browser behind) and generates the md and html reports.
+- The script's logic is exercised in a unit test with fake `agent()`, `phase()`, `log()` and `parallel()` (`test/workflow-run.test.ts`): flow order, the concurrency limit, that the oracle receives ids only, parity only for multi-platform specs, the report still being generated when a runner fails, invalid arguments.
 
-Aşağıdaki iskelet hedef biçimdir; Verify, Parity ve Triage fazları M3–M4'te eklenecek.
+The skeleton below is the target form; the Triage phase will be added in M4.
 
-### `workflows/run.js` (hedef iskelet)
+### `workflows/run.js` (target skeleton)
 
 
 ```javascript
@@ -478,7 +480,7 @@ const setup = await agent(
         properties: { leaseId: { type: 'string' }, platform: { type: 'string' }, deviceId: { type: 'string' } } } } } } })
 
 try {
-  // 3) EXECUTE: platformlar paralel; aynı cihazda spec'ler sıralı (lease mutex'i)
+  // 3) EXECUTE: platforms in parallel; specs on the same device run sequentially (lease mutex)
   phase('Execute')
   await pipeline(setup.leases, async (lease) => {
     const out = []
@@ -490,7 +492,7 @@ try {
     return out
   })
 
-  // 4) VERIFY: her (spec × platform) için bağımsız oracle
+  // 4) VERIFY: an independent oracle for each (spec × platform)
   phase('Verify')
   const pairs = specIds.flatMap(s => setup.leases.map(l => ({ specId: s, platform: l.platform })))
   await pipeline(pairs, p => agent(
@@ -498,7 +500,7 @@ try {
     { agentType: A('oracle'), label: `verify ${p.platform}:${p.specId}`, phase: 'Verify',
       schema: { type: 'object', required: ['verdicts'], properties: { verdicts: { type: 'array' } } } }))
 
-  // 5) PARITY (en az 2 platform varsa)
+  // 5) PARITY (if there are at least 2 platforms)
   phase('Parity')
   if (setup.leases.length > 1) {
     await pipeline(specIds, s => agent(
@@ -506,7 +508,7 @@ try {
       { agentType: A('parity-analyst'), label: `parity ${s}`, phase: 'Parity' }))
   }
 
-  // 6) TRIAGE: yalnızca fail / blocked / gerçek diff olanlar
+  // 6) TRIAGE: only fail / blocked / real diffs
   phase('Triage')
   const failures = await agent(`runId=${setup.runId}. List failing verdicts, blocked targets and real diffs as JSON.`,
     { agentType: A('coordinator'), schema: { type: 'object', required: ['items'], properties: { items: { type: 'array' } } } })
@@ -514,7 +516,7 @@ try {
     `runId=${setup.runId}. Triage this item: ${JSON.stringify(f)}. If plausibly flaky, re-run the exported replay once before deciding. Create a finding.`,
     { agentType: A('triage'), label: `triage ${f.id ?? ''}`, phase: 'Triage' }))
 } finally {
-  // 7) REPORT + cihaz iadesi: hata olsa da çalışır
+  // 7) REPORT + device return: runs even if there is an error
   phase('Report')
   const rep = await agent(
     `runId=${setup.runId}. Export replays for every completed target, render report (md, html, junit), release leases ${JSON.stringify(setup.leases.map(l => l.leaseId))}. Return report paths and a 5-line summary.`,
@@ -523,29 +525,26 @@ try {
 }
 ```
 
-### Diğer workflow'lar
+### Other workflows
 
-- **`explore.js` (keşif amaçlı hata avı):** Farklı personalarla N ajan çalıştırır: yeni kullanıcı, uç değer girişi yapan kullanıcı, çevrimdışı ya da yavaş ağ, erişilebilirlik odaklı (TalkBack/VoiceOver etiketleri), "hızlı ve hırçın" kullanıcı (çift dokunma, geri tuşu spam'i). Her bulgu, **bulguyu görmemiş ayrı bir ajan** tarafından yeniden üretilmeye çalışılır. Yalnızca yeniden üretilebilenler rapora girer. Yeniden üretilen bulgulardan planner'a spec taslağı yazdırılır.
-- **`regress.js` (ucuz, LLM'siz regresyon):** Tek bir ajan dışa aktarılmış replay'leri Bash ile koşar (`npx playwright test`, `maestro test`) ve sonuçları `run_import` ile içeri alır. LLM yalnızca kırılan testler için devreye girer: triage ve healer. CI'da varsayılan mod bu olmalı.
+- **`explore.js` (exploratory bug hunting):** Runs N agents with different personas: a new user, a user who enters edge-case values, offline or slow network, accessibility-focused (TalkBack/VoiceOver labels), a "fast and aggressive" user (double taps, back-button spam). For each finding, **a separate agent that has not seen the finding** tries to reproduce it. Only the reproducible ones go into the report. The planner is asked to write spec drafts from the reproduced findings.
+- **`regress.js` (cheap, LLM-free regression):** A single agent runs the exported replays with Bash (`npx playwright test`, `maestro test`) and imports the results with `run_import`. The LLM steps in only for broken tests: triage and healer. This should be the default mode in CI.
 
-### Workflow'suz yedek yol
+### Fallback path without workflows
 
-`/paritest:qa` önce `Workflow` tool'unu `name: "paritest:run"` ile dener; tool yoksa ya da çağrı reddedilirse aynı fazları kendisi yürütür: lease'leri alır, runner alt ajanlarını tek mesajda paralel başlatır (en fazla 4) ve sonunda her durumda release, `run_finish` ve `report_render` çağırır.
-
-
-Dynamic workflows açık olmayan kullanıcılar için `/paritest:qa` skill'i aynı fazları subagent'larla sırayla yürütür. Workflow varsa paralel ve hızlı, yoksa sıralı ama çalışır.
+For users who do not have dynamic workflows enabled (e.g. on plans where they are off by default), `/paritest:qa` first tries the `Workflow` tool with `name: "paritest:run"`; if the tool is not available or the call is rejected, it runs the same phases itself: it takes the leases, starts the runner subagents in parallel in a single message (at most 4), starts an oracle for each target as its runner finishes, runs the parity analyst for multi-platform specs, and at the end, in every case, calls release, `run_finish` and `report_render` (md and html). The skill itself orchestrates step by step, so it is slower than the workflow, but it works everywhere.
 
 ### Demo (`/paritest:demo`)
 
-Marketplace kurulumunda yalnızca `plugins/paritest` kopyalandığı için demo uygulama plugin'in içinde gelir: `demo/web` (Expo statik web export'u, ~420 KB) ve `demo/specs` (`examples/specs`'in kopyası; bir test aynı olduklarını doğrular). `tools/build-demo.mjs` (repo kökünde, plugin'e girmez) ikisini yeniden üretir. `scripts/serve-demo.mjs` bağımlılıksız, yalnızca `127.0.0.1`'e bağlanan, klasör dışına çıkmayan ve 30 dakika sonra kendini kapatan bir SPA sunucusudur. qa-core spec dosyası okurken proje klasörünün yanında yalnızca `<plugin>/demo/specs` klasörünü kabul eder (`PARITEST_PLUGIN_ROOT`).
+Because a marketplace install copies only `plugins/paritest`, the demo app ships inside the plugin: `demo/web` (an Expo static web export, ~420 KB) and `demo/specs` (a copy of `examples/specs`; a test verifies that they are identical). `tools/build-demo.mjs` (at the repo root, not included in the plugin) regenerates both. `scripts/serve-demo.mjs` is a dependency-free SPA server that binds only to `127.0.0.1`, does not go outside its folder and shuts itself down after 30 minutes. When reading a spec file, qa-core accepts, besides the project folder, only the `<plugin>/demo/specs` folder (`PARITEST_PLUGIN_ROOT`).
 
-Demo uygulamada üç bilinçli hata vardır (WebKit'te `"2026-12-06 09:00:00 UTC"` biçimli tarihin "Invalid Date" olması, 400 px kırılım noktasıyla iPhone'da kaybolan yıllık fiyat, telefonlarda ekrandan taşan Restore butonu) ve spec'te beklenen olarak bildirilmiş iki fark (yalnızca masaüstü banner'ı, "Click/Tap" ipucu).
+The demo app has three deliberate bugs (a date in the `"2026-12-06 09:00:00 UTC"` format becoming "Invalid Date" in WebKit, the yearly price disappearing on iPhone because of a 400 px breakpoint, and the Restore button overflowing the screen on phones) and two differences declared as expected in the spec (a desktop-only banner, the "Click/Tap" hint).
 
-### Skill'ler (giriş noktaları)
+### Skills (entry points)
 
-- `/paritest:qa`: Kullanıcıyla konuşan giriş noktası. Ne istendiğine göre (`run`, `explore`, `regress`) ilgili workflow'u başlatır.
-- `/paritest:doctor`: Ortamı kontrol eder: node, adb, emülatör, Playwright tarayıcıları, Maestro, Expo; macOS'taysa Xcode ve simctl. Eksikleri kurulum komutlarıyla birlikte listeler. Pinlenmiş sürücü MCP'lerinin başlayıp tool listesi verebildiğini test eder.
-- `spec-authoring`, `platform-quirks`, `subscription-testing`: Ajanların `skills:` alanıyla yüklediği referans skill'ler.
+- `/paritest:qa`: The entry point that talks to the user. Depending on what is asked (`run`, `explore`, `regress`), it starts the corresponding workflow.
+- `/paritest:doctor`: Checks the environment: node, adb, emulator, Playwright browsers, Maestro, Expo; on macOS, also Xcode and simctl. Lists what is missing, together with install commands. Tests that the pinned driver MCPs can start and return a tool list.
+- `spec-authoring`, `platform-quirks`, `subscription-testing`: Reference skills that agents load through their `skills:` field.
 
 ---
 
@@ -567,57 +566,57 @@ Demo uygulamada üç bilinçli hata vardır (WebKit'te `"2026-12-06 09:00:00 UTC
 }
 ```
 
-- **`doctor.mjs --quiet`:** Yalnızca eksik bir şey varsa tek satırlık uyarı basar.
-- **`notify-fail.mjs`** (opsiyonel): `fail` verdict'lerinde terminale kısa bir bildirim düşer.
-- **İzleme ve host guard hook olarak yazılmaz, driver gateway'in içinde yapılır (§5.0).** Hook'larla yapılsaydı, paralel çalışan runner'ların çağrılarını doğru run'a eşlemek için tek bir `active-run` dosyasına güvenmek gerekirdi ve iki run aynı anda koşunca kayıtlar karışırdı.
-- Hook'ların komut ve argümanlarında `${user_config.*}` yalnızca exec form'da (`args`) kullanılabilir. Shell form'da kullanılamaz, kullanılırsa hook hata verip çalışmaz. Hook süreçleri değerleri ayrıca `CLAUDE_PLUGIN_OPTION_<KEY>` env değişkeninden okuyabilir.
-- **Windows:** Exec form'da `command` gerçek bir çalıştırılabilir dosyaya (`.exe`) çözülmelidir; `npx`/`.cmd` shim'leri shell olmadan başlatılamaz. Bu yüzden hook'lar her zaman `"command": "node"` ve doğrudan script yolu kullanır.
+- **`doctor.mjs --quiet`:** Prints a one-line warning only if something is missing.
+- **`notify-fail.mjs`** (optional): On `fail` verdicts, a short notification appears in the terminal.
+- **Tracing and the host guard are not written as hooks; they are done inside the driver gateway (§5.0).** If they were done with hooks, mapping the calls of runners running in parallel to the right run would require relying on a single `active-run` file, and the records would get mixed up when two runs ran at the same time.
+- In hook commands and arguments, `${user_config.*}` can be used only in exec form (`args`). It cannot be used in shell form; if it is, the hook fails with an error and does not run. Hook processes can also read the values from the `CLAUDE_PLUGIN_OPTION_<KEY>` env variable.
+- **Windows:** In exec form, `command` must resolve to a real executable file (`.exe`); `npx`/`.cmd` shims cannot be started without a shell. That is why hooks always use `"command": "node"` and a direct script path.
 
 ---
 
-## 10. Platform stratejisi
+## 10. Platform strategy
 
-| Platform | Yerelde (macOS gerekmez) | CI | Not |
+| Platform | Locally (no macOS required) | CI | Note |
 |---|---|---|---|
-| Web | Playwright, profiller: `web:desktop-chrome`, `web:iphone-webkit`, `web:pixel-chrome` | ubuntu runner, `npx playwright test` | Sıfır kurulum. WebKit ile iPhone emülasyonu gerçek iOS Safari değildir, ona yakın bir yaklaşımdır |
-| Android | mobile-mcp + emülatör veya USB cihaz (adb) | ubuntu runner + `reactivecircus/android-emulator-runner` + Maestro | Expo için development build ya da APK |
-| iOS | **Yok** (Xcode yalnızca macOS'ta çalışıyor) | **macOS runner + simülatör + Maestro**. Sonuçlar `run_import` ile run'a eklenir | İleride bulut gerçek cihaz (BrowserStack/LambdaTest, Appium) adaptörü eklenebilir |
+| Web | Playwright, profiles: `web:desktop-chrome`, `web:iphone-webkit`, `web:pixel-chrome` | ubuntu runner, `npx playwright test` | Zero setup. iPhone emulation with WebKit is not real iOS Safari; it is a close approximation of it |
+| Android | mobile-mcp + emulator or USB device (adb) | ubuntu runner + `reactivecircus/android-emulator-runner` + Maestro | A development build or an APK for Expo |
+| iOS | **None** (Xcode runs only on macOS) | **macOS runner + simulator + Maestro**. Results are added to the run with `run_import` | A cloud real-device (BrowserStack/LambdaTest, Appium) adapter can be added later |
 
-### iOS akışı, iki aşamada
+### iOS flow, in two stages
 
-1. **Replay modu (MVP):** Web ve Android'de doğrulanmış spec ve trace'ten `replay_export` ile Maestro YAML üretilir. `paritest-ios.yml` workflow'u macOS runner'da simülatörü açar, uygulamanın simülatör build'ini kurar, `maestro test` çalıştırır, rapor ve ekran görüntülerini artifact olarak yükler. Yerelde `/paritest:regress --import-ci <artifact>` komutu sonuçları aynı run'a ekler ve iOS da parity diff'e girer.
-2. **Ajan modu (sonra):** macOS runner'da Claude Code headless (`claude -p`) çalıştırılır, plugin kurulur ve `runners:ios` ajanı simülatörde mobile-mcp ile koşar. Gereksinimler: `ANTHROPIC_API_KEY` secret'ı ve izin kurallarında `Workflow` ile plugin MCP tool'larının izinli olması (`-p` modunda onay penceresi çıkmaz). Maliyet ve süre limitleri konmalı.
+1. **Replay mode (MVP):** Maestro YAML is generated with `replay_export` from the spec and trace verified on web and Android. The `paritest-ios.yml` workflow boots the simulator on a macOS runner, installs the app's simulator build, runs `maestro test`, and uploads the report and screenshots as artifacts. Locally, the `/paritest:regress --import-ci <artifact>` command adds the results to the same run, and iOS enters the parity diff too.
+2. **Agent mode (later):** Claude Code is run headless (`claude -p`) on a macOS runner, the plugin is installed, and the `runners:ios` agent runs on the simulator with mobile-mcp. Requirements: the `ANTHROPIC_API_KEY` secret, and `Workflow` and the plugin MCP tools being allowed in the permission rules (no approval prompt appears in `-p` mode). Cost and time limits should be set.
 
-macOS runner dakikaları public repoda ücretsiz, private repoda pahalı. Bu yüzden iOS job'ı yalnızca `main` dalında ve etiketli PR'larda çalışsın.
-
----
-
-## 11. Güvenilirlik (flakiness) mimarisi
-
-- **Bekleme koşulları açık yazılır.** `expect.visible` ve `timeout_ms` kullanılır, `sleep` yasaktır.
-- **Selector önceliği:** testId > accessibilityLabel > role+name > text. Bir uygulamanın test edilebilir sayılması için `testID` konvansiyonu gerekir, örnek uygulama bunu gösterir.
-- **Yeniden koşma politikası:** Hata alınınca deterministik replay ile bir kez daha koşulur. Bu sefer geçerse `flaky` işaretlenir ve `flake_history`'ye yazılır. İki kez geçemezse triage'a gider.
-- **İzolasyon:** Her run kendine özgü bir test kullanıcısıyla çalışır (`qa+{{run_id}}@…`) ve `setup_api` ile durum sıfırlanır. Her runner'ın kendi cihaz kiralaması (lease) vardır.
-- **Kanıt zorunluluğu:** `verdict_set` kanıtsız çağrılamaz. Rapordaki her `fail` satırı ekran görüntüsüne link verir.
-- **Hassas veri maskeleme:** network ve console kanıtlarında token, cookie ve `Authorization` başlıkları qa-core tarafından maskelenir.
+macOS runner minutes are free in public repos and expensive in private repos. So the iOS job should run only on the `main` branch and on labeled PRs.
 
 ---
 
-## 12. Abonelik testi paketi (`subscription-testing` skill'i)
+## 11. Reliability (flakiness) architecture
 
-- **Hazır spec şablonları:** paywall görüntüleme, aylık ve yıllık satın alma, deneme süresi başlatma, restore, iptal sonrası erişim, yeniden yükleme sonrası entitlement.
-- **Platform sandbox rehberi:** Google Play lisans test kullanıcıları ve test kartları, iOS StoreKit sandbox ile StoreKit configuration dosyası, web'de ödeme sağlayıcısının test modu, RevenueCat kullanılıyorsa test store ve sandbox ayrımı.
-- **Hazır parity kontrolleri:** fiyat ve para birimi, deneme metni, restore butonunun varlığı, plan sırası, yasal link'ler (gizlilik ve kullanım şartları).
-- **Yasaklar:** Ajan gerçek ödeme yöntemine dokunmaz, yalnızca sandbox ve test modunda çalışır.
+- **Wait conditions are written explicitly.** `expect.visible` and `timeout_ms` are used; `sleep` is forbidden.
+- **Selector priority:** testId > accessibilityLabel > role+name > text. For an app to count as testable, a `testID` convention is required; the example app demonstrates it.
+- **Retry policy:** When a failure occurs, it is run once more with deterministic replay. If it passes this time, it is marked `flaky` and written to `flake_history`. If it fails twice, it goes to triage.
+- **Isolation:** Each run works with its own test user (`qa+{{run_id}}@…`), and the state is reset with `setup_api`. Each runner has its own device lease.
+- **Mandatory evidence:** `verdict_set` cannot be called without evidence. Every `fail` row in the report links to a screenshot.
+- **Sensitive data masking:** In network and console evidence, tokens, cookies and `Authorization` headers are masked by qa-core.
 
 ---
 
-## 13. Maliyet kontrolü
+## 12. Subscription testing pack (`subscription-testing` skill)
 
-- **Oracle kanıtı seçerek okur.** Önce a11y tree ve observation metinlerine bakar. Ekran görüntüsünü yalnızca assertion'ın `evidence_from` alanındaki adımlar için ve metin yetersiz kaldığında açar. En pahalı kalem görsel okuma olduğu için bu kural önemli.
-- Runner'lar `sonnet` ve `maxTurns` limitiyle çalışır. Karar veren ajanlar (oracle, parity, triage) `opus`, coordinator `haiku` kullanır.
-- CI'da varsayılan `regress` modu. Agentic mod yalnızca yeni spec ilk kez çalışırken ya da replay kırıldığında devreye girer.
-- Workflow boyut yönergesi `medium` önerilir. Run başına ajan sayısı `budgets.maxAgentsPerRun` ile sınırlanır, coordinator bunu uygular.
-- Uzun koşular sırasında izin penceresi çıkmaması için README'de önerilen allow kuralları verilir: plugin'in MCP tool'ları (`mcp__plugin_paritest_qa-core__*`) ve workflow izni `Workflow(paritest:run)` (doğrulandı, bkz. §8).
+- **Ready-made spec templates:** paywall display, monthly and yearly purchase, starting a trial, restore, access after cancellation, entitlement after reinstall.
+- **Platform sandbox guide:** Google Play license test users and test cards, iOS StoreKit sandbox together with a StoreKit configuration file, the payment provider's test mode on web, and the distinction between test store and sandbox if RevenueCat is used.
+- **Ready-made parity checks:** price and currency, trial text, presence of the restore button, plan order, legal links (privacy and terms of use).
+- **Prohibitions:** The agent does not touch real payment methods; it works only in sandbox and test mode.
+
+---
+
+## 13. Cost control
+
+- **The oracle reads evidence selectively.** It looks at the a11y tree and the observation texts first. It opens a screenshot only for the steps in the assertion's `evidence_from` field, and only when the text is not enough. This rule matters because visual reading is the most expensive item.
+- Runners run with `sonnet` and a `maxTurns` limit. The deciding agents (oracle, parity, triage) use `opus`, and the coordinator uses `haiku`.
+- In CI, the default is `regress` mode. Agentic mode steps in only when a new spec runs for the first time or when a replay breaks.
+- A `medium` workflow size guideline is recommended. The number of agents per run is limited by `budgets.maxAgentsPerRun`; the coordinator enforces it.
+- To avoid permission prompts during long runs, the README gives recommended allow rules: the plugin's MCP tools (`mcp__plugin_paritest_qa-core__*`) and the workflow permission `Workflow(paritest:run)` (verified, see §8).
 
 ---
