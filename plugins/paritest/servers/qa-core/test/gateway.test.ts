@@ -131,3 +131,15 @@ describe('driver gateway', () => {
     expect(ctx.repos().leases.activeForRun(runId)).toEqual([]);
   });
 });
+
+describe('trace redaction', () => {
+  it('masks values typed into sensitive fields but keeps ordinary input', async () => {
+    const { redactArgs } = await import('../src/driver/gateway.js');
+    expect(redactArgs({ target: "getByTestId('login-password')", text: 'paritest123' })).toEqual({ target: "getByTestId('login-password')", text: '***' });
+    expect(redactArgs({ target: "getByTestId('login-email')", text: 'qa@example.com' })).toEqual({ target: "getByTestId('login-email')", text: 'qa@example.com' });
+    expect(redactArgs({ fields: [{ name: 'Password', target: 'e5', type: 'textbox', value: 's3cret' }, { name: 'Email', target: 'e4', type: 'textbox', value: 'a@b.c' }] })).toEqual({
+      fields: [{ name: 'Password', target: 'e5', type: 'textbox', value: '***' }, { name: 'Email', target: 'e4', type: 'textbox', value: 'a@b.c' }],
+    });
+    expect(redactArgs({ url: 'http://localhost', apiKey: 'k', token: 't' })).toEqual({ url: 'http://localhost', apiKey: '***', token: '***' });
+  });
+});

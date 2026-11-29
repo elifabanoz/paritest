@@ -103,6 +103,8 @@ paritest/                              # repo kökü = marketplace
     └── paritest-ios.yml
 ```
 
+**Örnek uygulama:** Expo SDK 58 + react-native-web, paket kimliği `com.paritest.demo`, web'de `npm run web` ile 8081'de çalışır. Hesap `qa@example.com` / `paritest123` tamamen yereldir, ağ çağrısı ve ödeme SDK'sı yoktur. RN `testID` web'de `data-testid` olur (doğrulandı).
+
 **Örnek uygulama neden Expo + react-native-web?** Aynı kod tabanı ve aynı `testID`'lerle web, Android ve iOS'u verir. Parity demosu için ideal, README videosu da buradan çıkar.
 
 ---
@@ -206,6 +208,11 @@ runner ajanı ──driver_call(leaseId, tool, args)──▶ qa-core
   - **İzleme:** Her çağrıyı `trace.jsonl` dosyasına `leaseId`, `specId` ve `stepId` ile kaydeder. Bu yüzden ayrı bir trace hook'una gerek kalmaz. Paralel run'larda hangi çağrının kime ait olduğu da karışmaz.
   - **Güvenlik:** Navigasyon çağrılarında hedef URL'yi `allowedHosts` listesine göre kontrol eder ve liste dışındaysa çağrıyı reddeder.
   - **Kanıt:** Ekran görüntüsü ya da snapshot döndüren çağrılarda sonucu otomatik olarak `evidence` tablosuna ekler.
+- **Playwright sürücüsü (pin `@playwright/mcp@0.0.86`, doğrulandı):** Lease başına `npx(.cmd) -y @playwright/mcp@0.0.86 --isolated --headless --browser <profil> --output-dir <run>/driver/<leaseId> --snapshot-mode none --caps testing` başlatılır; çalışma klasörü de lease klasörüdür. Windows'ta SDK `.cmd` shim'ini cross-spawn ile açar. `npx.cmd` kapanırken geride `cmd.exe` ve tarayıcı bıraktığı için release'te süreç ağacı `taskkill /T /F` ile öldürülür. Açılış ~2–2.5 sn, boşta ~200 MB, ilk sayfadan sonra Chrome ile ~600 MB.
+- **Element hedefleme:** Playwright MCP'nin `target` argümanı snapshot ref'inin (`e7`) yanında doğrudan locator da kabul eder. Runner spec hedefini önceliğe göre çevirir: `testId` → `getByTestId('…')`, `accessibilityLabel` → `getByLabel('…')`, `role+name` → `getByRole('…', { name })`, `text` → `getByText('…')`. Snapshot `data-testid` göstermez; bekleme ve okuma `browser_evaluate` ile yapılır.
+- **Kanıt ve context maliyeti:** `browser_take_screenshot` görüntüyü base64 döndürür; gateway onu kanıt olarak kaydeder ve runner'a görüntü yerine kısa bir not döner (runner görsel karar vermez, görüntüyü oracle kanıttan okur). `filename` argümanı silinir, çünkü verilirse görüntü yanıtta gelmez.
+- **Tarayıcılar:** Varsayılan kanal kurulu Chrome'dur. `webkit` ve `firefox` ayrıca kurulmalıdır: `npx -y @playwright/mcp@0.0.86 install-browser webkit` (`doctor` bunu kontrol edecek).
+- **Ek savunma (kullanılmıyor):** `--allowed-origins` uygulamanın üçüncü taraf kaynaklarını da (CDN, font) engellediği ve kendi yardım metninde "güvenlik sınırı değildir" dendiği için kullanılmaz; host guard gateway'dedir. Tıklama sonrası dış hosta yönlendirme bu guard'a takılmaz; M2'de `browser_tabs`/URL kontrolüyle ele alınacak.
 - **Cihaz sabitleme:** Pinlenen `mobile-mcp@1.0.20` sürümünde cihaz global bir durum değildir; her tool çağrısı zorunlu bir `device` parametresi alır. Gateway bu parametreyi lease'in `deviceId`'si ile **üzerine yazar**, böylece runner yanlışlıkla başka bir cihazı süremez. Lease başına ayrı süreç yine de korunur (izolasyon, çökme sınırı, trace eşlemesi).
 - **Karşılığı:** Runner, sürücü tool'larını tipli MCP tool'ları olarak değil, genel bir `driver_call` üzerinden kullanır. Bu bir miktar ergonomi kaybıdır. `driver_tools` çıktısı ve `platform-quirks` skill'indeki "sık kullanılan çağrılar" tablosu bunu telafi eder.
 
@@ -230,7 +237,7 @@ runner ajanı ──driver_call(leaseId, tool, args)──▶ qa-core
 **Spec**
 - `spec_list(tags?)`, `spec_get(id)`
 - `spec_validate(yaml)`: JSON Schema ve anlam kontrolleri (step id'leri benzersiz mi, `observe` anahtarları parity'de kullanılıyor mu).
-- `spec_save(yaml)`: önce doğrular, sonra versiyonlar.
+- `spec_save(yaml | path)`: önce doğrular, sonra versiyonlar. Aynı içerik `unchanged` döner; içerik değiştiyse `version` artırılmak zorundadır, geçmiş `spec_versions` tablosunda tutulur. `path` yalnızca proje klasörünün içinden okunur. `spec_validate` de `path` kabul eder.
 
 **Run ve cihaz**
 - `run_create(specIds, platforms, mode = agentic)` → `{ runId, runDir, targets[], skipped[] }`: spec'in desteklediği her (spec × platform) için `queued` bir target açar. Spec'te çıplak `web` yazıyorsa `web:*` profillerini kapsar. Desteklenmeyen kombinasyonlar `skipped` içinde döner, hiç target yoksa ya da bilinmeyen bir spec id'si varsa hata verir. `runId` zamana göre sıralanır: `run_YYYYMMDD-HHMMSS_xxxxxx`.
@@ -240,8 +247,8 @@ runner ajanı ──driver_call(leaseId, tool, args)──▶ qa-core
 - `run_status(runId)`, `run_finish(runId)`
 
 **Kayıt (runner'lar kullanır)**
-- `step_record(runId, specId, platform, stepId, action, status, note, evidenceIds[])`
-- `evidence_attach(runId, specId, platform, stepId, kind, path | inlineText)`: dosyayı run klasörüne kopyalar, hash'ler ve `evidenceId` döner.
+- `step_record(runId, specId, platform, stepId, action, status, note, evidenceIds[])`: `done` en az bir kanıt ister; kanıtlar aynı target'a ait olmalıdır. Deneme numarası otomatik artar. Target durumu her adımın son denemesinden türetilir (`on_fail: stop` olan bir adım `blocked`/`error` ise target da öyle; hepsi `done`/`skipped` ise `completed`).
+- `evidence_attach(runId, specId, platform, stepId, kind, path | inlineText)`: dosyayı run klasörüne kopyalar, hash'ler ve `evidenceId` döner. `path` yalnızca proje klasörünün içinden kabul edilir.
 - `observe(runId, specId, platform, stepId, key, rawValue, evidenceId)`: spec'in `observe` alanındaki değerleri kaydeder ve normalize eder (fiyat, tarih, boşluk, büyük/küçük harf, yerel ayar).
 
 **Karar (oracle ve analist kullanır)**

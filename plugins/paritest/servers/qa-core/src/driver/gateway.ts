@@ -64,7 +64,31 @@ export interface DriverCallMeta {
   phase?: string | undefined;
 }
 
-function truncateArgs(args: Record<string, unknown>): Record<string, unknown> {
+const SENSITIVE = /pass(word|wd|code)?|pwd|secret|token|otp|pin\b|cvc|cvv|card.?number|api.?key|auth/i;
+const TYPED_VALUE_KEYS = new Set(['text', 'value', 'values']);
+
+/**
+ * Masks what was typed into sensitive fields (by target, field name or key) before it reaches
+ * trace.jsonl. The driver still receives the real value.
+ */
+export function redactArgs(args: unknown, sensitiveContext = false): unknown {
+  if (Array.isArray(args)) return args.map((a) => redactArgs(a, sensitiveContext));
+  if (args === null || typeof args !== 'object') return args;
+  const obj = args as Record<string, unknown>;
+  const context =
+    sensitiveContext ||
+    ['target', 'element', 'name', 'ref', 'selector', 'label'].some((k) => typeof obj[k] === 'string' && SENSITIVE.test(obj[k] as string));
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (SENSITIVE.test(k) && typeof v === 'string') out[k] = '***';
+    else if (context && TYPED_VALUE_KEYS.has(k) && v !== undefined) out[k] = '***';
+    else out[k] = redactArgs(v, context && typeof v === 'object');
+  }
+  return out;
+}
+
+function truncateArgs(raw: Record<string, unknown>): Record<string, unknown> {
+  const args = redactArgs(raw) as Record<string, unknown>;
   const s = JSON.stringify(args);
   return s.length <= MAX_TRACE_ARG ? args : { truncated: `${s.slice(0, MAX_TRACE_ARG)}…` };
 }
