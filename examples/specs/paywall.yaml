@@ -5,9 +5,9 @@ description: >-
   sees: both plan prices, the trial end date, the Restore purchases button, the
   desktop app banner and the plan hint. The parity report should flag the real
   cross-platform bugs and ignore the two intended differences listed below.
-version: 1
-# Bare `web` covers every configured web profile (desktop Chrome, iPhone WebKit, Pixel Chrome).
-platforms: [web]
+version: 2
+# Bare `web` covers every web profile (desktop Chrome, iPhone WebKit, Pixel Chrome); android and ios are native.
+platforms: [web, android, ios]
 tags: [paywall, parity]
 
 preconditions:
@@ -74,7 +74,7 @@ parity:
   compare: [monthly_price, yearly_price, trial_end, restore_button, app_banner, plan_hint, status]
   expected_differences:
     - key: app_banner
-      platforms: [web:iphone-webkit, web:pixel-chrome]
+      platforms: [web:iphone-webkit, web:pixel-chrome, android, ios]
       rule: may_be_absent
       reason: "The 'Get the paritest demo app' banner targets desktop browsers only (fine pointer or a viewport of 768 px and up); phones do not show it by design."
     - key: plan_hint

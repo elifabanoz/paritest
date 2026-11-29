@@ -84,7 +84,12 @@ jobs:
           for flow in flows/*.yaml; do
             id=$(basename "$flow" .yaml)
             mkdir -p "results/$id"
-            maestro --device "$UDID" test "$flow" --format junit --output "results/$id/junit.xml" --test-output-dir "results/$id" || status=1
+            # One retry, like replay_run: the first flow on a cold simulator can lose the XCTest driver
+            # (DeviceUnreachableException) through no fault of the app.
+            if ! maestro --device "$UDID" test "$flow" --format junit --output "results/$id/junit.xml" --test-output-dir "results/$id"; then
+              rm -rf "results/$id"; mkdir -p "results/$id"; sleep 5
+              maestro --device "$UDID" test "$flow" --format junit --output "results/$id/junit.xml" --test-output-dir "results/$id" || status=1
+            fi
             # Depending on the Maestro version, takeScreenshot writes to the working directory.
             mv paritest-after-*.png "results/$id/" 2>/dev/null || true
           done
