@@ -54,10 +54,11 @@ jobs:
         run: |
           set -euo pipefail
           WORKSPACE=$(ls -d *.xcworkspace | head -1)
-          SCHEME=$(xcodebuild -list -json -workspace "$WORKSPACE" | python3 -c 'import json,sys; s=json.load(sys.stdin)["workspace"]["schemes"]; print(next(x for x in s if not x.startswith("Pods") and "Expo" not in x and "React" not in x))')
+          # Expo names the app scheme after the workspace; the other schemes belong to pods.
+          SCHEME="${WORKSPACE%.xcworkspace}"
           echo "workspace=$WORKSPACE scheme=$SCHEME"
           xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO -quiet
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | tail -n 200; test ${PIPESTATUS[0]} -eq 0
           APP=$(ls -d build/Build/Products/Release-iphonesimulator/*.app | head -1)
           echo "APP_PATH=$PWD/$APP" >> "$GITHUB_ENV"
 
