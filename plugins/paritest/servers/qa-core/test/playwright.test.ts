@@ -131,6 +131,25 @@ describe.runIf(process.env.PARITEST_E2E === '1')('playwright driver end to end',
     }
   }, 300_000);
 
+  it('browser_close gives the next navigation a fresh, empty browser (explore reproduction relies on it)', async () => {
+    const { cleanup, gateway, runId } = setup({ dataDir });
+    try {
+      const l = await gateway.lease({ runId, platform: 'web' });
+      const read = async () => JSON.stringify((await gateway.call(l.leaseId, 'browser_evaluate', { function: "() => ({ ls: localStorage.getItem('k'), ck: document.cookie })" })).content);
+      await gateway.call(l.leaseId, 'browser_navigate', { url: base });
+      await gateway.call(l.leaseId, 'browser_evaluate', { function: "() => { localStorage.setItem('k', 'v'); document.cookie = 'c=1; path=/'; }" });
+      expect(await read()).toContain('c=1');
+      await gateway.call(l.leaseId, 'browser_close', {});
+      await gateway.call(l.leaseId, 'browser_navigate', { url: base });
+      const after = await read();
+      expect(after).not.toContain('c=1');
+      expect(after).not.toContain('\\"v\\"');
+    } finally {
+      await gateway.releaseAll();
+      cleanup();
+    }
+  }, 300_000);
+
   it('runs the WebKit iPhone profile', async () => {
     const { cleanup, gateway, runId } = setup({ dataDir });
     try {

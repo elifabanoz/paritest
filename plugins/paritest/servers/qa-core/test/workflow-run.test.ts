@@ -226,3 +226,66 @@ describe('workflows/regress.js', () => {
     expect((await runWorkflow({ specs: ['a'], platforms: ['ios'] }, never, regress)).result.error).toMatch(/not: ios/);
   });
 });
+
+describe('workflows/run.js planning', () => {
+  it('asks the planner for specs when only a feature is given', async () => {
+    const impl: AgentImpl = async (prompt, opts) => {
+      if (opts.label === 'plan') return { specIds: ['signup-new-user'], unresolvedTargets: ['submit: no testID on the button'] };
+      if (opts.label === 'setup') {
+        expect(prompt).toContain('["signup-new-user"]');
+        return { error: 'stop after setup' };
+      }
+      return {};
+    };
+    const { calls, phases, logs, result } = await runWorkflow({ feature: 'the signup flow', baseUrl: 'http://localhost:3000' }, impl);
+    expect(phases).toEqual(['Plan', 'Setup']);
+    expect(calls[0]!.opts.agentType).toBe('paritest:planner');
+    expect(calls[0]!.prompt).toContain('the signup flow');
+    expect(logs.join()).toContain('no testID on the button');
+    expect(result.error).toBe('stop after setup');
+  });
+});
+
+describe('workflows/explore.js', () => {
+  const explore = workflowSource('explore.js');
+
+  it('explores per persona, reproduces each candidate independently, and drafts specs only for reproduced ones', async () => {
+    const impl: AgentImpl = async (prompt, opts) => {
+      if (opts.label === 'setup') {
+        expect(prompt).toContain('explore-new-user');
+        return { runId: 'run_e', leases: [{ leaseId: 'ls_1', specId: 'explore-new-user', platform: 'web' }, { leaseId: 'ls_2', specId: 'explore-edge-input', platform: 'web' }] };
+      }
+      if (opts.label === 'report') return { reportPath: '/p/report.html', summary: [] };
+      if (opts.label?.startsWith('explore ')) {
+        return prompt.includes('ls_1')
+          ? { candidates: [{ title: 'Price missing on paywall', steps: ['Open', 'Tap Go Premium'], expected: 'a price', observed: 'none', evidenceIds: ['ev_000000000001'] }] }
+          : { candidates: [{ title: 'Email field accepts spaces', steps: ['Open', 'Type " "'], expected: 'an error', observed: 'accepted' }] };
+      }
+      if (opts.label?.startsWith('reproduce ')) {
+        // The reproducer never sees what the explorer observed.
+        expect(prompt).not.toContain('observed');
+        expect(prompt).toContain('Mode: reproduce');
+        return prompt.includes('Price missing') ? { reproduced: true, findingId: 'fd_1' } : { reproduced: false, findingId: null };
+      }
+      if (opts.agentType === 'paritest:planner') {
+        expect(prompt).toContain('Price missing on paywall');
+        expect(prompt).not.toContain('Email field accepts spaces');
+        return { specIds: ['paywall-price-shown'] };
+      }
+      throw new Error(`unexpected ${opts.label}`);
+    };
+    const { phases, result } = await runWorkflow({ baseUrl: 'http://localhost:8099', personas: ['new-user: first visit', 'edge-input: odd values'] }, impl, explore);
+    expect(phases).toEqual(['Setup', 'Spec', 'Report']);
+    expect(result).toMatchObject({ findings: ['fd_1'], draftSpecs: ['paywall-price-shown'] });
+    expect(result.candidates).toEqual([
+      { title: 'Price missing on paywall', reproduced: true, findingId: 'fd_1' },
+      { title: 'Email field accepts spaces', reproduced: false, findingId: null },
+    ]);
+  });
+
+  it('needs a base URL and a web profile', async () => {
+    const never: AgentImpl = async () => ({});
+    expect((await runWorkflow({}, never, explore)).result.error).toMatch(/baseUrl/);
+    expect((await runWorkflow({ baseUrl: 'http://x', platform: 'android' }, never, explore)).result.error).toMatch(/web profiles/);
+  });
+});

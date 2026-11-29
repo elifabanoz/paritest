@@ -162,3 +162,15 @@ describe.runIf(existsSync(bundle))('dist bundle over stdio', () => {
     expect(r.stderr).not.toContain('SQLite is an experimental feature');
   });
 });
+
+describe('spec_save over MCP', () => {
+  it('writes specs given as YAML text to .paritest/specs', async () => {
+    const { client, ctx } = await connectedClient();
+    const r = await client.callTool({ name: 'spec_save', arguments: { yaml: fixture('paywall-monthly.yaml') } });
+    const file = path.join(ctx.dataDir, 'specs', 'paywall-monthly-purchase.yaml');
+    expect(body(r)).toMatchObject({ status: 'created', file });
+    expect(existsSync(file)).toBe(true);
+    const again = await client.callTool({ name: 'spec_save', arguments: { yaml: fixture('paywall-monthly.yaml') } });
+    expect(body(again).file).toBeUndefined();
+  });
+});

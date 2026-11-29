@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { Context } from '../context.js';
@@ -48,11 +50,23 @@ export function registerSpecTools(server: McpServer, ctx: Context): void {
       title: 'Validate and save a paritest spec',
       description:
         'Validate a spec (YAML text or a file path) and store it in qa-core. Identical content is a no-op ("unchanged"); ' +
-        'changed content must bump `version`. Returns { status: created|updated|unchanged, specId, version, hash, warnings[] }.',
+        'changed content must bump `version`. Specs passed as YAML text are also written to .paritest/specs/<id>.yaml. Returns { status: created|updated|unchanged, specId, version, hash, warnings[], file? }.',
       inputSchema: yamlOrPath,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async (input) => guarded(() => ok({ ...saveSpec(ctx, sourceYaml(ctx, input)) })),
+    async (input) =>
+      guarded(() => {
+        const yaml = sourceYaml(ctx, input);
+        const r = saveSpec(ctx, yaml);
+        // Specs written by agents land in .paritest/specs so people can read and edit them.
+        let file: string | undefined;
+        if (input.yaml !== undefined && r.status !== 'unchanged') {
+          mkdirSync(path.join(ctx.dataDir, 'specs'), { recursive: true });
+          file = path.join(ctx.dataDir, 'specs', `${r.specId}.yaml`);
+          writeFileSync(file, yaml, 'utf8');
+        }
+        return ok({ ...r, ...(file ? { file } : {}) });
+      }),
   );
 
   server.registerTool(

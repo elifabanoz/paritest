@@ -3,6 +3,7 @@ export const meta = {
   description: 'Run paritest specs in parallel isolated browsers (web profiles), judge assertions with an independent oracle, diff the platforms, and render a parity report',
   whenToUse: 'Started by /paritest:qa with args { specs, platforms, baseUrl }. Runs each spec x platform target in its own leased browser.',
   phases: [
+    { title: 'Plan', detail: 'only without specs: the planner writes specs from the feature description' },
     { title: 'Setup', detail: 'save specs, create the run, lease one isolated browser per target' },
     { title: 'Execute', detail: 'one web runner per target, in parallel' },
     { title: 'Verify', detail: 'an independent oracle judges each target from evidence only' },
@@ -12,10 +13,12 @@ export const meta = {
   ],
 }
 
-// args: { specs: string[] (spec file paths or saved ids), platforms?: string[], baseUrl?: string,
+// args: { specs?: string[] (spec file paths or saved ids), feature?: string (when there are no specs),
+//         platforms?: string[], baseUrl?: string,
 //         appIds?: { android?: string }, maxParallel?: number }
 const A = (name) => `paritest:${name}`
-const specs = Array.isArray(args?.specs) ? args.specs : []
+let specs = Array.isArray(args?.specs) ? args.specs : []
+const feature = typeof args?.feature === 'string' ? args.feature.trim() : ''
 const platforms = Array.isArray(args?.platforms) && args.platforms.length ? args.platforms : ['web']
 const baseUrl = typeof args?.baseUrl === 'string' ? args.baseUrl : ''
 const androidApp = typeof args?.appIds?.android === 'string' ? args.appIds.android : ''
@@ -25,8 +28,8 @@ const hasAndroid = platforms.some((p) => base(p) === 'android')
 // Each browser holds ~0.3-0.65 GB; cap how many run at once.
 const maxParallel = Number.isInteger(args?.maxParallel) && args.maxParallel > 0 ? args.maxParallel : 4
 
-if (!specs.length || (hasWeb && !baseUrl) || (hasAndroid && !androidApp)) {
-  return { error: 'args must be { specs: [paths or ids], platforms?: ["web", "web:iphone-webkit", "web:pixel-chrome", "android"], baseUrl: "http://localhost:8081" (for web), appIds: { android: "com.example.app" } (for android) }' }
+if ((!specs.length && !feature) || (hasWeb && !baseUrl) || (hasAndroid && !androidApp)) {
+  return { error: 'args must be { specs: [paths or ids] or feature: "what to test", platforms?: ["web", "web:iphone-webkit", "web:pixel-chrome", "android"], baseUrl: "http://localhost:8081" (for web), appIds: { android: "com.example.app" } (for android) }' }
 }
 const unsupported = platforms.filter((p) => !/^web(:[a-z0-9-]+)?$/.test(p) && p !== 'android')
 if (unsupported.length) {
@@ -97,6 +100,19 @@ async function mapLimit(items, limit, fn) {
   }
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
   return results
+}
+
+// 0) PLAN: no specs given, so the planner writes them from the feature description.
+if (!specs.length) {
+  phase('Plan')
+  const plan = await agent(
+    `Write paritest specs for this feature and save them: ${feature}. Platforms: ${JSON.stringify(platforms)}.` +
+      (baseUrl ? ` The web app runs at ${baseUrl}.` : '') + ' Look for testIDs in the project source before writing targets.',
+    { agentType: A('planner'), label: 'plan', phase: 'Plan', schema: { type: 'object', required: ['specIds'], properties: { specIds: { type: 'array', items: { type: 'string' } }, unresolvedTargets: { type: 'array', items: { type: 'string' } } } } },
+  )
+  if (!plan?.specIds?.length) return { error: 'the planner did not produce a spec' }
+  if (plan.unresolvedTargets?.length) log(`planner could not find in code: ${plan.unresolvedTargets.join('; ')}`)
+  specs = plan.specIds
 }
 
 // 1) SETUP

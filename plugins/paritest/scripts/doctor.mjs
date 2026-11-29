@@ -146,7 +146,31 @@ function androidChecks() {
   return out;
 }
 
-const checks = [nodeCheck(), driverCheck(), chromeCheck(), ...playwrightBrowserChecks(), ...androidChecks()];
+/** Maestro replays Android (and, on CI, iOS) specs without an LLM. Optional. */
+function maestroCheck() {
+  const bin = path.join(os.homedir(), '.maestro', 'bin', win ? 'maestro.bat' : 'maestro');
+  return existsSync(bin)
+    ? { name: 'Maestro', level: 'ok', detail: bin }
+    : {
+        name: 'Maestro',
+        level: 'warn',
+        detail: 'not installed (only needed for LLM-free Android replays)',
+        fix: win ? 'see https://docs.maestro.dev/getting-started/installing-maestro/windows' : 'curl -fsSL "https://get.maestro.mobile.dev" | bash',
+      };
+}
+
+/** iOS simulators need Xcode; on other systems iOS runs on CI. */
+function xcodeCheck() {
+  if (process.platform !== 'darwin') return { name: 'iOS', level: 'ok', detail: 'runs on CI (macOS runner, .github/workflows/paritest-ios.yml)' };
+  try {
+    const p = execFileSync('xcode-select', ['-p'], { encoding: 'utf8', timeout: 5000 }).trim();
+    return { name: 'Xcode', level: 'ok', detail: p };
+  } catch {
+    return { name: 'Xcode', level: 'warn', detail: 'not found (only needed for local iOS simulators)', fix: 'install Xcode from the App Store, then: xcode-select --install' };
+  }
+}
+
+const checks = [nodeCheck(), driverCheck(), chromeCheck(), ...playwrightBrowserChecks(), ...androidChecks(), maestroCheck(), xcodeCheck()];
 const fails = checks.filter((c) => c.level === 'fail');
 const warns = checks.filter((c) => c.level === 'warn');
 
