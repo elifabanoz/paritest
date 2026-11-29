@@ -6,7 +6,7 @@
 
 paritest is a multi-agent QA plugin for [Claude Code](https://claude.com/claude-code). You describe a flow once, at the level of intent ("tap *Go Premium*, read the plan prices"). Runner agents execute it on every platform in parallel and record every step with screenshots and accessibility trees. A separate oracle agent, which never sees the runners' narrative, judges your assertions from that evidence alone. A parity analyst compares the platforms and separates real defects from differences you declared as expected.
 
-> **v0.1 runs on web profiles with zero setup:** desktop Chrome, iPhone (WebKit engine + iPhone viewport) and Pixel (Chromium + Pixel viewport). Native Android and iOS come next; the architecture already treats them as platforms (see [Roadmap](#roadmap)).
+> **Web profiles work with zero setup:** desktop Chrome, iPhone (WebKit engine + iPhone viewport) and Pixel (Chromium + Pixel viewport). Native Android runs on an emulator or USB device, and iOS replays run on a macOS CI runner (see [Platforms](#platforms)).
 
 ![A paritest parity report: three real differences on the phone profiles, two expected differences filtered, and the iPhone screenshot with a missing price, an Invalid Date and a clipped button](docs/report.gif)
 
@@ -44,6 +44,24 @@ From the bundled demo:
 | Trial end | `Trial ends Dec 6, 2026` | **`Trial ends Invalid Date`** | `Trial ends Dec 6, 2026` |
 | Restore purchases button | visible | **cut off** | **cut off** |
 | App banner | shown | absent — *expected, desktop only* | absent — *expected* |
+
+## Three ways to run
+
+| | What happens | LLM cost |
+|---|---|---|
+| `/paritest:qa <specs or a description>` | **run**: runner agents execute the specs on every platform in parallel, an independent oracle judges each assertion from evidence, a parity analyst separates real defects from expected differences, triage files findings. No spec yet? Describe the flow and the planner writes one from your code's testIDs. Replays are exported at the end. | the full run (the demo: about $2) |
+| `/paritest:qa regress <spec ids>` | **regress**: no runner or oracle agents. qa-core replays the exported Playwright tests (web) and Maestro flows (Android), retries failures once and classifies fail-then-pass as **flaky**; parity is computed deterministically; a triage agent looks only at what broke. | only when something breaks (the demo: $0.13) |
+| `/paritest:qa explore <url>` | **explore**: personas (new user, odd inputs, accessibility, impatient) hunt for defects in isolated browsers; a separate agent reproduces each candidate from its steps alone in a fresh browser; only reproduced defects become findings, with draft specs. | per persona |
+
+Replays also run in CI without Claude: see [`ci/github/`](ci/github) for a copy-paste regression workflow, and this repo's own [`paritest-web`](.github/workflows/paritest-web.yml) workflow, which replays the demo on all three web profiles on every change.
+
+## Platforms
+
+| Platform | Agent runs | LLM-free replays | Setup |
+|---|---|---|---|
+| Web: `web:desktop-chrome`, `web:iphone-webkit`, `web:pixel-chrome` | ✅ | ✅ Playwright | none; browsers download on first use |
+| Android: emulator or USB device | ✅ through mobile-mcp | ✅ Maestro | Android SDK, a running emulator or device, your app installed |
+| iOS | — | ✅ Maestro on a macOS CI runner, imported with `run_import` | [`paritest-ios.yml`](.github/workflows/paritest-ios.yml) |
 
 ## How it is different
 
@@ -124,10 +142,11 @@ Navigation is limited to the plugin's allowed hosts (default `localhost`, `127.0
 
 ## Roadmap
 
-- **v0.1** — web profiles in parallel, evidence-based oracle, parity diff, HTML parity report, demo app
-- **v0.2** — native Android (emulator / USB device) through the same gateway
-- **v0.3** — triage, replay export to Playwright / Maestro for cheap LLM-free regression runs
-- **v0.4** — iOS simulator on CI (macOS runner), results imported into the same parity report
+- **v0.1** ✅ web profiles in parallel, evidence-based oracle, parity diff, HTML parity report, demo app
+- **v0.2** Android through mobile-mcp (implemented; on-device verification of the demo in progress)
+- **v0.3** ✅ LLM-free replays (Playwright, Maestro), regress mode, flake classification, triage findings, CI templates
+- **v0.4** iOS replays on a macOS CI runner imported into the same parity report (in progress)
+- **Next**: Appium / cloud device adapters, iOS agent runs on CI, more report formats (JUnit)
 
 ## Contributing
 
