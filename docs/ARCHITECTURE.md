@@ -421,11 +421,22 @@ Bilinmesi gereken kısıtlar:
 - `Date.now()`, `Math.random()` ve argümansız `new Date()` hata fırlatır (resume'u bozarlar).
 - `meta` saf bir literal olmalıdır; `meta.phases` başlıkları `phase()` çağrılarıyla birebir eşleşir.
 - Eşzamanlı ajan sayısı `min(16, CPU sayısı - 2)` ile sınırlıdır, fazlası kuyrukta bekler. Workflow başına en fazla 1000 ajan, `parallel()`/`pipeline()` başına en fazla 4096 öğe.
-- İzin kuralı olarak `Workflow` (hepsi) ve `Workflow(<name>)` dokümante edilmiştir. Plugin workflow'ları için namespace'li biçimin (`Workflow(paritest:run)`) geçerliliği dokümante edilmemiştir; M2'de denenip buraya işlenecek.
+- İzin kuralı olarak `Workflow` (hepsi) ve `Workflow(<name>)` dokümante edilmiştir. Plugin workflow'ları için namespace'li biçim **çalışıyor** (M2'de doğrulandı): `/paritest:qa` skill'inin `allowed-tools` alanındaki `Workflow(paritest:run)`, `claude -p` oturumunda `Workflow({ name: "paritest:run" })` çağrısına izin penceresi ya da red olmadan izin verdi.
 
 Bu yüzden zaman damgası ya da id gibi değerler ya `args` üzerinden gelir ya da qa-core'dan (coordinator ajanı aracılığıyla) alınır.
 
-### `workflows/run.js` (iskelet)
+### `workflows/run.js` — v0.1'de uygulanan biçim (M2)
+
+v0.1'de oracle, parity ve triage henüz olmadığı için workflow üç fazdır: **Setup → Execute → Report**. Argümanlar: `{ specs: [yol | id], platforms?: [...], baseUrl, maxParallel? }`.
+
+- **Setup** (`paritest:coordinator`): spec'leri kaydeder, run'ı açar ve **her target (spec × platform) için ayrı bir lease** alır. Her spec temiz, izole bir tarayıcıda başlar.
+- **Execute** (`paritest:runners:web`): her lease için bir runner. Target'lar paralel koşar ama aynı anda en fazla `maxParallel` (varsayılan 4) tanesi; ölçüme göre her tarayıcı ~0.3–0.65 GB tutuyor (PLAN §3.7). Script, bariyersiz küçük bir `mapLimit` ile bunu sınırlar. Ölen ya da `null` dönen runner `error` olarak işaretlenir, hata yakalanır ve akış devam eder.
+- **Report** (`paritest:coordinator`): her zaman çalışır. Lease'leri bırakır, `run_finish` çağırır (bu da run'da açık kalan her lease'i kapatır, yani çöken bir runner tarayıcı bırakmaz) ve md raporu üretir.
+- Script'in mantığı sahte `agent()`, `phase()` ve `log()` ile birim testinde koşturulur (`test/workflow-run.test.ts`): akış sırası, eşzamanlılık sınırı, runner hatasında raporun yine üretilmesi, hatalı argümanlar.
+
+Aşağıdaki iskelet hedef biçimdir; Verify, Parity ve Triage fazları M3–M4'te eklenecek.
+
+### `workflows/run.js` (hedef iskelet)
 
 
 ```javascript
@@ -517,6 +528,9 @@ try {
 
 ### Workflow'suz yedek yol
 
+`/paritest:qa` önce `Workflow` tool'unu `name: "paritest:run"` ile dener; tool yoksa ya da çağrı reddedilirse aynı fazları kendisi yürütür: lease'leri alır, runner alt ajanlarını tek mesajda paralel başlatır (en fazla 4) ve sonunda her durumda release, `run_finish` ve `report_render` çağırır.
+
+
 Dynamic workflows açık olmayan kullanıcılar için `/paritest:qa` skill'i aynı fazları subagent'larla sırayla yürütür. Workflow varsa paralel ve hızlı, yoksa sıralı ama çalışır.
 
 ### Skill'ler (giriş noktaları)
@@ -596,6 +610,6 @@ macOS runner dakikaları public repoda ücretsiz, private repoda pahalı. Bu yü
 - Runner'lar `sonnet` ve `maxTurns` limitiyle çalışır. Karar veren ajanlar (oracle, parity, triage) `opus`, coordinator `haiku` kullanır.
 - CI'da varsayılan `regress` modu. Agentic mod yalnızca yeni spec ilk kez çalışırken ya da replay kırıldığında devreye girer.
 - Workflow boyut yönergesi `medium` önerilir. Run başına ajan sayısı `budgets.maxAgentsPerRun` ile sınırlanır, coordinator bunu uygular.
-- Uzun koşular sırasında izin penceresi çıkmaması için README'de önerilen allow kuralları verilir: plugin'in MCP tool'ları (`mcp__plugin_paritest_qa-core__*`) ve workflow izni (`Workflow(paritest:run)` biçimi doğrulanana kadar `Workflow`, bkz. §8).
+- Uzun koşular sırasında izin penceresi çıkmaması için README'de önerilen allow kuralları verilir: plugin'in MCP tool'ları (`mcp__plugin_paritest_qa-core__*`) ve workflow izni `Workflow(paritest:run)` (doğrulandı, bkz. §8).
 
 ---

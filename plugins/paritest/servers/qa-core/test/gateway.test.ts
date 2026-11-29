@@ -132,6 +132,21 @@ describe('driver gateway', () => {
   });
 });
 
+describe('run_finish', () => {
+  it('releases every lease of the run that is still active', async () => {
+    const { finishRun } = await import('../src/tools/run.js');
+    const a = await gateway.lease({ runId, platform: 'web' });
+    const b = await gateway.lease({ runId, platform: 'android', deviceId: 'emulator-5554' });
+    await gateway.release(a.leaseId);
+    const fin = await finishRun(ctx, runId, gateway);
+    expect(fin.releasedLeases).toEqual([b.leaseId]);
+    expect(log.closed.sort()).toEqual([a.leaseId, b.leaseId].sort());
+    expect(gateway.active()).toEqual([]);
+    expect(ctx.repos().leases.activeForRun(runId)).toEqual([]);
+    expect(fin.status).toBe('finished');
+  });
+});
+
 describe('trace redaction', () => {
   it('masks values typed into sensitive fields but keeps ordinary input', async () => {
     const { redactArgs } = await import('../src/driver/gateway.js');

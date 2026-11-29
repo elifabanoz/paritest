@@ -201,6 +201,16 @@ export class DriverGateway {
     return info;
   }
 
+  /** Releases every active lease of a run (run_finish calls this, so a crashed runner leaves no browser behind). */
+  async releaseRun(runId: string, reason = 'run finished'): Promise<string[]> {
+    const ids = [...this.leases.values()].filter((l) => l.runId === runId).map((l) => l.leaseId);
+    await Promise.all(ids.map((id) => this.release(id, reason).catch(() => {})));
+    // Leases recorded by another qa-core process cannot be stopped from here, only marked released.
+    const now = this.ctx.now().toISOString();
+    for (const l of this.ctx.repos().leases.activeForRun(runId)) this.ctx.repos().leases.release(l.leaseId, now);
+    return ids;
+  }
+
   async releaseAll(): Promise<void> {
     await Promise.all([...this.leases.keys()].map((id) => this.release(id, 'shutdown').catch(() => {})));
   }

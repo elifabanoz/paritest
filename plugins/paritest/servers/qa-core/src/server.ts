@@ -38,7 +38,7 @@ export function createServer(ctx: Context, gateway: DriverGateway = createDefaul
   );
   registerSpecTools(server, ctx);
   registerRunTools(server, ctx);
-  registerRunStatusTools(server, ctx);
+  registerRunStatusTools(server, ctx, gateway);
   registerDeviceTools(server, ctx, gateway);
   registerRecordTools(server, ctx);
   registerReportTools(server, ctx);

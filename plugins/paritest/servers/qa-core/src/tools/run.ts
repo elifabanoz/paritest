@@ -7,6 +7,7 @@ import type { RunMode, RunRecord, TargetRecord } from '../db/repositories.js';
 import { newRunId } from '../ids.js';
 import { anyPlatformCovers, PLATFORM_PATTERN } from '../spec/platform.js';
 import { loadSpec } from '../spec/store.js';
+import type { DriverGateway } from '../driver/gateway.js';
 import { guarded, ok, ToolError } from './result.js';
 
 export const RUN_MODES = ['agentic', 'replay', 'explore'] as const satisfies readonly RunMode[];
@@ -167,17 +168,18 @@ export function runStatus(ctx: Context, runId: string) {
   return { runId, mode: run.mode, status: run.status, createdAt: run.createdAt, finishedAt: run.finishedAt, runDir: runDirFor(ctx, runId), targets };
 }
 
-export function finishRun(ctx: Context, runId: string) {
+export async function finishRun(ctx: Context, runId: string, gateway?: DriverGateway) {
   const repos = ctx.repos();
   const run = repos.runs.get(runId);
   if (!run) throw new ToolError(`unknown run id "${runId}"`);
+  const releasedLeases = gateway ? await gateway.releaseRun(runId) : [];
   if (run.status !== 'finished') repos.runs.setStatus(runId, 'finished', ctx.now().toISOString());
   const status = runStatus(ctx, runId);
   const incomplete = status.targets.filter((t) => t.status === 'queued' || t.status === 'running').map((t) => `${t.specId}@${t.platform}`);
-  return { ...status, incompleteTargets: incomplete };
+  return { ...status, incompleteTargets: incomplete, releasedLeases };
 }
 
-export function registerRunStatusTools(server: McpServer, ctx: Context): void {
+export function registerRunStatusTools(server: McpServer, ctx: Context, gateway?: DriverGateway): void {
   const runIdShape = { runId: z.string().min(1).max(64) };
   server.registerTool(
     'run_status',
@@ -193,10 +195,10 @@ export function registerRunStatusTools(server: McpServer, ctx: Context): void {
     'run_finish',
     {
       title: 'Finish a run',
-      description: 'Mark a run as finished so it can no longer be changed. Returns the final status and any targets that never completed.',
+      description: 'Mark a run as finished so it can no longer be changed, and release any lease of the run that is still active. Returns the final status, targets that never completed and the leases it released.',
       inputSchema: runIdShape,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async ({ runId }) => guarded(() => ok({ ...finishRun(ctx, runId) })),
+    async ({ runId }) => guarded(async () => ok({ ...(await finishRun(ctx, runId, gateway)) })),
   );
 }

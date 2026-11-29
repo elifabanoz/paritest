@@ -129,7 +129,7 @@ describe('observe', () => {
 });
 
 describe('run_status / run_finish / report_render', () => {
-  it('summarizes, finishes, freezes the run and renders a markdown report', () => {
+  it('summarizes, finishes, freezes the run and renders a markdown report', async () => {
     const runId = newRun();
     const web = { runId, specId: SPEC, platform: 'web' };
     const shot = attachEvidence(ctx, { ...web, stepId: 'open-paywall', kind: 'screenshot', text: 'img' });
@@ -143,7 +143,7 @@ describe('run_status / run_finish / report_render', () => {
     expect(status.status).toBe('running');
     expect(status.targets.find((t) => t.platform === 'web')).toMatchObject({ status: 'running', steps: { done: 1 }, stepsTotal: 3, evidence: 1, observations: 2 });
 
-    const fin = finishRun(ctx, runId);
+    const fin = await finishRun(ctx, runId);
     expect(fin.status).toBe('finished');
     expect(fin.incompleteTargets).toEqual([`${SPEC}@android`, `${SPEC}@web`]);
     expect(() => recordStep(ctx, { ...web, stepId: 'read-plans', status: 'skipped', evidenceIds: [] })).toThrow(/finished/);
