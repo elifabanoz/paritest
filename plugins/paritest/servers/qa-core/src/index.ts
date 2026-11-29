@@ -2,7 +2,7 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { createContext, resolveProjectDir } from './context.js';
 import { isSupportedNodeVersion, nodeVersionError } from './node-version.js';
-import { createServer, SERVER_VERSION } from './server.js';
+import { createDefaultGateway, createServer, SERVER_VERSION } from './server.js';
 import { installSqliteWarningFilter } from './sqlite-warning.js';
 
 async function main(): Promise<void> {
@@ -16,10 +16,20 @@ async function main(): Promise<void> {
   const ctx = createContext({ projectDir });
   ctx.log(`v${SERVER_VERSION} starting; projectDir=${projectDir} (from ${source}); cwd=${process.cwd()}`);
 
-  const server = createServer(ctx);
+  const gateway = createDefaultGateway(ctx);
+  const server = createServer(ctx, gateway);
+  let shuttingDown = false;
   const shutdown = () => {
-    ctx.close();
-    process.exit(0);
+    if (shuttingDown) return;
+    shuttingDown = true;
+    // Driver processes (and their browsers) must not outlive qa-core.
+    void gateway
+      .releaseAll()
+      .catch(() => {})
+      .finally(() => {
+        ctx.close();
+        process.exit(0);
+      });
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

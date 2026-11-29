@@ -273,7 +273,59 @@ export class ObservationRepository {
   }
 }
 
+export interface LeaseRow {
+  leaseId: string;
+  runId: string;
+  platform: string;
+  deviceId: string;
+  acquiredAt: string;
+  expiresAt: string;
+}
+
+export class LeaseRepository {
+  constructor(private readonly db: SqlDatabase) {}
+
+  /** Throws a UNIQUE constraint error when the device already has an active lease. */
+  insert(l: LeaseRow): void {
+    this.db.run(
+      'INSERT INTO leases (id, run_id, platform, device_id, acquired_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
+      [l.leaseId, l.runId, l.platform, l.deviceId, l.acquiredAt, l.expiresAt],
+    );
+  }
+
+  activeForDevice(deviceId: string): LeaseRow | undefined {
+    const r = this.db.get<{ id: string; run_id: string; platform: string; device_id: string; acquired_at: string; expires_at: string }>(
+      'SELECT * FROM leases WHERE device_id = ? AND released_at IS NULL',
+      [deviceId],
+    );
+    return r && { leaseId: r.id, runId: r.run_id, platform: r.platform, deviceId: r.device_id, acquiredAt: r.acquired_at, expiresAt: r.expires_at };
+  }
+
+  extend(leaseId: string, expiresAt: string): void {
+    this.db.run('UPDATE leases SET expires_at = ? WHERE id = ? AND released_at IS NULL', [expiresAt, leaseId]);
+  }
+
+  release(leaseId: string, at: string): void {
+    this.db.run('UPDATE leases SET released_at = ? WHERE id = ? AND released_at IS NULL', [at, leaseId]);
+  }
+
+  /** Releases leases left active by a qa-core process that died (their drivers died with it). */
+  releaseExpired(now: string): number {
+    return this.db.run('UPDATE leases SET released_at = ? WHERE released_at IS NULL AND expires_at < ?', [now, now]).changes;
+  }
+
+  activeForRun(runId: string): LeaseRow[] {
+    return this.db
+      .all<{ id: string; run_id: string; platform: string; device_id: string; acquired_at: string; expires_at: string }>(
+        'SELECT * FROM leases WHERE run_id = ? AND released_at IS NULL ORDER BY acquired_at',
+        [runId],
+      )
+      .map((r) => ({ leaseId: r.id, runId: r.run_id, platform: r.platform, deviceId: r.device_id, acquiredAt: r.acquired_at, expiresAt: r.expires_at }));
+  }
+}
+
 export interface Repositories {
+  leases: LeaseRepository;
   specs: SpecRepository;
   runs: RunRepository;
   steps: StepRepository;
@@ -283,6 +335,7 @@ export interface Repositories {
 
 export function createRepositories(db: SqlDatabase): Repositories {
   return {
+    leases: new LeaseRepository(db),
     specs: new SpecRepository(db),
     runs: new RunRepository(db),
     steps: new StepRepository(db),
