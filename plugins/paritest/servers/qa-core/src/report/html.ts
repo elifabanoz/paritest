@@ -13,10 +13,29 @@ import { runDirFor } from '../tools/run.js';
 export const esc = (s: unknown): string =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
+/** Escaped text with `inline code` (as used in diff explanations) rendered as <code>. */
+export const escInline = (s: unknown): string => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+
 const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg' };
 
-/** Platforms whose value is not the most common one: these cells get the red frame. */
+/** How much of an element a user gets: a missing or clipped element is a degraded one. */
+function rank(normalized: string | null | undefined): number {
+  if (normalized === undefined || normalized === null || normalized === '' || normalized === 'absent') return 0;
+  if (normalized === 'hidden') return 1;
+  if (normalized === 'clipped') return 2;
+  return 3;
+}
+
+/**
+ * The platforms a difference is "on": these cells get the red frame. When some platforms show less
+ * (absent, hidden, clipped) those are the ones, even if they are the majority (a bug on both phones
+ * is still a bug on the phones). Otherwise the platforms outside the most common value.
+ */
 export function oddPlatforms(d: DiffRecord, platforms: readonly string[]): string[] {
+  const ranks = platforms.map((p) => rank(d.valuesByPlatform[p]?.normalized));
+  const best = Math.max(...ranks);
+  if (ranks.some((r) => r !== best)) return platforms.filter((_, i) => ranks[i]! < best);
+
   const shown = (p: string) => {
     const v = d.valuesByPlatform[p];
     return v === undefined || v === null ? '∅not-observed' : (v.normalized ?? '∅absent');
@@ -40,14 +59,24 @@ function pickScreenshot(evidence: readonly EvidenceRecord[], stepId: string): Ev
   return shots.filter((e) => e.meta.phase === 'after').at(-1) ?? shots.at(-1);
 }
 
-function imageSrc(runDir: string, e: EvidenceRecord, embed: boolean): string {
-  if (!embed) return e.path.split('/').map(encodeURIComponent).join('/');
+/** Width and height from a PNG header (IHDR), so tall phone shots can be framed differently. */
+export function pngSize(bytes: Buffer): { width: number; height: number } | undefined {
+  if (bytes.length < 24 || bytes.readUInt32BE(0) !== 0x89504e47) return undefined;
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+}
+
+function image(runDir: string, e: EvidenceRecord, embed: boolean): { src: string; portrait: boolean } {
+  let bytes: Buffer | undefined;
   try {
-    const ext = path.extname(e.path).slice(1).toLowerCase();
-    return `data:${MIME[ext] ?? 'application/octet-stream'};base64,${readFileSync(path.join(runDir, e.path)).toString('base64')}`;
+    bytes = readFileSync(path.join(runDir, e.path));
   } catch {
-    return '';
+    return { src: '', portrait: false };
   }
+  const size = pngSize(bytes);
+  const portrait = !!size && size.height > size.width * 1.2;
+  if (!embed) return { src: e.path.split('/').map(encodeURIComponent).join('/'), portrait };
+  const ext = path.extname(e.path).slice(1).toLowerCase();
+  return { src: `data:${MIME[ext] ?? 'application/octet-stream'};base64,${bytes.toString('base64')}`, portrait };
 }
 
 const VERDICT_CLASS: Record<string, string> = { pass: 'ok', fail: 'bad', inconclusive: 'warn' };
@@ -64,7 +93,8 @@ code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font
 .pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}.pill.ok{background:var(--ok-bg);color:var(--ok)}.pill.bad{background:var(--bad-bg);color:var(--bad)}.pill.warn{background:var(--warn-bg);color:var(--warn)}.pill.muted,.pill.exp{background:var(--exp-bg);color:var(--exp)}
 .findings{list-style:none;padding:0;margin:0;display:grid;gap:8px}.findings li{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--bad);border-radius:8px;padding:10px 14px}.findings li.exp{border-left-color:var(--line)}
 .scroll{overflow-x:auto}table{border-collapse:separate;border-spacing:0;width:100%}th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--line)}th{font-size:12px;color:var(--muted);font-weight:600}
-.grid td.cell{min-width:220px}.shot{position:relative;border:2px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card);max-width:300px}.shot img{display:block;width:100%;height:auto;max-height:420px;object-fit:contain;object-position:top;cursor:zoom-in;background:#fff}
+.grid td.cell{min-width:240px;width:30%}.shot{position:relative;margin-top:6px;border:2px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}.shot img{display:block;width:100%;height:auto;cursor:zoom-in;background:#fff}
+.shot.portrait{width:180px;height:300px}.shot.portrait img{height:100%;object-fit:cover;object-position:top}
 .shot.diff{border-color:var(--bad);box-shadow:0 0 0 3px var(--bad-bg)}.shot.empty{height:120px;display:flex;align-items:center;justify-content:center;color:var(--muted)}
 .why{margin-top:6px;font-size:12.5px;color:var(--bad)}.step-intent{max-width:260px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px 12px 8px}
@@ -118,10 +148,10 @@ export function renderHtml(ctx: Context, runId: string, options: HtmlOptions = {
     // Findings first: what a reader came for.
     if (real.length || expected.length) {
       parts.push(`<ul class="findings">`);
-      for (const d of real) parts.push(`<li><span class="pill bad">difference</span> ${esc(d.explanation)}${d.analystNote ? ` <span class="muted">— ${esc(d.analystNote)}</span>` : ''}</li>`);
+      for (const d of real) parts.push(`<li><span class="pill bad">difference</span> ${escInline(d.explanation)}${d.analystNote ? ` <span class="muted">— ${esc(d.analystNote)}</span>` : ''}</li>`);
       for (const d of expected) {
         const why = d.analystNote ?? d.reason ?? '';
-        parts.push(`<li class="exp"><span class="pill exp">expected</span> ${esc(d.explanation)}${why ? ` <span class="muted">— ${esc(why)}${d.rule ? ` (${esc(d.rule)})` : ''}</span>` : ''}</li>`);
+        parts.push(`<li class="exp"><span class="pill exp">expected</span> ${escInline(d.explanation)}${why ? ` <span class="muted">— ${esc(why)}${d.rule ? ` (${esc(d.rule)})` : ''}</span>` : ''}</li>`);
       }
       parts.push(`</ul>`);
     } else if (platforms.length > 1 && spec.parity) {
@@ -163,11 +193,11 @@ export function renderHtml(ctx: Context, runId: string, options: HtmlOptions = {
         const cell: Cell = { step: t.latest.get(step.id), screenshot: pickScreenshot(t.evidence, step.id) };
         const reasons = flagged.get(p);
         const status = cell.step ? `<span class="pill ${STATUS_CLASS[cell.step.status] ?? 'muted'}">${esc(cell.step.status)}</span>` : `<span class="pill muted">not run</span>`;
-        const img = cell.screenshot ? imageSrc(runDir, cell.screenshot, embed) : '';
-        const shot = img
-          ? `<div class="shot${reasons ? ' diff' : ''}"><img loading="lazy" alt="${esc(`${step.id} on ${p}`)}" src="${img}"></div>`
+        const img = cell.screenshot ? image(runDir, cell.screenshot, embed) : undefined;
+        const shot = img?.src
+          ? `<div class="shot${img.portrait ? ' portrait' : ''}${reasons ? ' diff' : ''}"><img alt="${esc(`${step.id} on ${p}`)}" src="${img.src}"></div>`
           : `<div class="shot empty${reasons ? ' diff' : ''}">no screenshot</div>`;
-        const why = reasons ? reasons.map((r) => `<div class="why">${esc(r)}</div>`).join('') : '';
+        const why = reasons ? reasons.map((r) => `<div class="why">${escInline(r)}</div>`).join('') : '';
         return `<td class="cell">${status}${shot}${why}</td>`;
       });
       parts.push(`<tr><td class="step-intent"><code>${esc(step.id)}</code><div class="muted">${esc(step.intent)}</div></td>${cells.join('')}</tr>`);

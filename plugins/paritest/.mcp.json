@@ -2,9 +2,12 @@
   "mcpServers": {
     "qa-core": {
       "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/servers/qa-core/dist/index.js"],
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/servers/qa-core/dist/index.js"
+      ],
       "env": {
         "PARITEST_PROJECT_DIR": "${CLAUDE_PROJECT_DIR}",
+        "PARITEST_PLUGIN_ROOT": "${CLAUDE_PLUGIN_ROOT}",
         "PARITEST_PLUGIN_DATA": "${CLAUDE_PLUGIN_DATA}",
         "PARITEST_ALLOWED_HOSTS": "${user_config.allowed_hosts}",
         "PARITEST_WEB_DRIVER": "@playwright/mcp@0.0.86",

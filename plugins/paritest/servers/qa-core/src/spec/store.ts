@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { parse } from 'yaml';
 import type { Context } from '../context.js';
 import type { SpecRecord } from '../db/repositories.js';
@@ -17,10 +18,11 @@ export interface SaveResult {
   warnings: ValidationIssue[];
 }
 
-/** Reads spec YAML from a file inside the project folder. */
+/** Reads spec YAML from a file inside the project folder, or one of the plugin's bundled demo specs. */
 export function readSpecFile(ctx: Context, file: string): string {
   try {
-    const real = resolveInsideRoots(file, ctx.projectDir, [ctx.projectDir]);
+    const roots = [ctx.projectDir, ...(ctx.pluginRoot ? [path.join(ctx.pluginRoot, 'demo', 'specs')] : [])];
+    const real = resolveInsideRoots(file, ctx.projectDir, roots);
     return readFileSync(real, 'utf8');
   } catch (err) {
     throw new ToolError((err as Error).message);

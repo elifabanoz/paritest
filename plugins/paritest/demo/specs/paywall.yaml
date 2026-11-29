@@ -1,0 +1,82 @@
+id: paywall-parity
+title: Paywall looks the same everywhere
+description: >-
+  Logs in to the paritest demo app, opens the paywall and reads what a buyer
+  sees: both plan prices, the trial end date, the Restore purchases button, the
+  desktop app banner and the plan hint. The parity report should flag the real
+  cross-platform bugs and ignore the two intended differences listed below.
+version: 1
+# Bare `web` covers every configured web profile (desktop Chrome, iPhone WebKit, Pixel Chrome).
+platforms: [web]
+tags: [paywall, parity]
+
+preconditions:
+  fresh_install: true
+  user: { kind: existing, email: "qa@example.com" }
+
+steps:
+  - id: open-app
+    intent: "Open the demo app on the login screen"
+    action: launch
+    value: "{{web.baseUrl}}"
+    platform_overrides:
+      web: { note: "Navigate to {{web.baseUrl}}; the demo app has no routes" }
+    expect:
+      - visible: { testId: "login-email" }
+        timeout_ms: 15000
+
+  - id: enter-email
+    intent: "Type the demo email address into the email field"
+    action: type
+    value: "qa@example.com"
+    target: { testId: "login-email", accessibilityLabel: "Email" }
+
+  - id: enter-password
+    intent: "Type the demo password into the password field"
+    action: type
+    # Public demo credential, documented in examples/demo-app/README.md.
+    value: "paritest123"
+    target: { testId: "login-password", accessibilityLabel: "Password" }
+
+  - id: submit
+    intent: "Tap the 'Log in' button"
+    action: tap
+    target: { testId: "login-submit", text: "Log in" }
+    expect:
+      - visible: { testId: "home-screen" }
+        timeout_ms: 10000
+
+  - id: open-paywall
+    intent: "Tap 'Go Premium' to open the paywall"
+    action: tap
+    target: { testId: "upgrade-button", text: "Go Premium" }
+    expect:
+      - visible: { testId: "paywall" }
+        timeout_ms: 10000
+
+  - id: read-paywall
+    intent: "Read the plan prices, the trial end date, the Restore purchases button, the app banner and the plan hint"
+    action: read
+    observe:
+      monthly_price: { testId: "plan-monthly-price", type: price }
+      yearly_price: { testId: "plan-yearly-price", type: price }
+      trial_end: { testId: "trial-end", type: text }
+      restore_button: { testId: "restore-purchases", type: visibility }
+      app_banner: { testId: "app-banner", type: presence }
+      plan_hint: { testId: "plan-hint", type: text }
+
+assertions:
+  - id: paywall-complete
+    check: "The paywall shows both plan prices, the trial end date and a fully visible Restore purchases button"
+    evidence_from: [read-paywall]
+
+parity:
+  compare: [monthly_price, yearly_price, trial_end, restore_button, app_banner, plan_hint, status]
+  expected_differences:
+    - key: app_banner
+      platforms: [web:iphone-webkit, web:pixel-chrome]
+      rule: may_be_absent
+      reason: "The 'Get the paritest demo app' banner targets desktop browsers only (fine pointer or a viewport of 768 px and up); phones do not show it by design."
+    - key: plan_hint
+      rule: may_differ
+      reason: "The hint follows the input method: 'Click a plan to continue' with a mouse, 'Tap a plan to continue' on touch screens."

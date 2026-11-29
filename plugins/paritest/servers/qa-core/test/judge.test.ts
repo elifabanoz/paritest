@@ -129,3 +129,25 @@ describe('reports with verdicts and parity', () => {
     expect(oddPlatforms(d, P)).toEqual(['web:iphone-webkit']);
   });
 });
+
+describe('oddPlatforms', () => {
+  it('frames the degraded platforms even when they are the majority, else the minority', async () => {
+    const { oddPlatforms } = await import('../src/report/html.js');
+    const diff = (values: Record<string, string | null>) =>
+      ({ valuesByPlatform: Object.fromEntries(Object.entries(values).map(([p, v]) => [p, { raw: v, normalized: v }])) }) as never;
+    // A bug on both phones is still on the phones.
+    expect(oddPlatforms(diff({ d: 'visible', i: 'clipped', p: 'clipped' }), ['d', 'i', 'p'])).toEqual(['i', 'p']);
+    expect(oddPlatforms(diff({ d: 'USD 39.99 /year', i: null, p: 'USD 39.99 /year' }), ['d', 'i', 'p'])).toEqual(['i']);
+    // Pure value difference: the minority.
+    expect(oddPlatforms(diff({ d: 'Dec 6', i: 'Invalid Date', p: 'Dec 6' }), ['d', 'i', 'p'])).toEqual(['i']);
+    // Two platforms that disagree: both.
+    expect(oddPlatforms(diff({ d: 'a', i: 'b' }), ['d', 'i'])).toEqual(['d', 'i']);
+  });
+});
+
+describe('escInline', () => {
+  it('turns backticks into code after escaping', async () => {
+    const { escInline } = await import('../src/report/html.js');
+    expect(escInline('`trial_end` reads "<b>"')).toBe('<code>trial_end</code> reads &quot;&lt;b&gt;&quot;');
+  });
+});

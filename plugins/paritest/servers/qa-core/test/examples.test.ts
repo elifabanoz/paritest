@@ -15,3 +15,13 @@ describe('example specs', () => {
     expect(r.warnings).toEqual([]);
   });
 });
+
+describe('bundled demo', () => {
+  const plugin = path.join(import.meta.dirname, '..', '..', '..');
+  it('ships the same specs as examples/specs and a web build', () => {
+    for (const f of ['login.yaml', 'paywall.yaml']) {
+      expect(readFileSync(path.join(plugin, 'demo', 'specs', f), 'utf8')).toBe(readFileSync(path.join(dir, f), 'utf8'));
+    }
+    expect(readFileSync(path.join(plugin, 'demo', 'web', 'index.html'), 'utf8')).toContain('<div id="root">');
+  });
+});

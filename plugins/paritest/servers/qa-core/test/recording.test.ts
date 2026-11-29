@@ -159,3 +159,14 @@ describe('run_status / run_finish / report_render', () => {
     expect(rep.summary).toContain(`${SPEC}@web: running (1/3 steps done, 1 evidence)`);
   });
 });
+
+describe('bundled demo specs', () => {
+  it('can be read from the plugin demo folder but nowhere else in the plugin', async () => {
+    const { createContext } = await import('../src/context.js');
+    const pluginRoot = path.join(import.meta.dirname, '..', '..', '..');
+    const c = createContext({ projectDir: dir, pluginRoot, log: () => {} });
+    expect(readSpecFile(c, path.join(pluginRoot, 'demo', 'specs', 'paywall.yaml'))).toContain('id: paywall-parity');
+    expect(() => readSpecFile(c, path.join(pluginRoot, '.mcp.json'))).toThrow(/outside the allowed folders/);
+    c.close();
+  });
+});

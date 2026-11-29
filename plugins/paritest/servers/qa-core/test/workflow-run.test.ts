@@ -31,8 +31,9 @@ async function runWorkflow(args: unknown, impl: AgentImpl) {
   };
   // Same constraints as the workflow runtime: no Date.now / Math.random.
   const body = `const Date = { now() { throw new Error('Date.now is not allowed') } }; const Math = Object.assign(Object.create(globalThis.Math), { random() { throw new Error('Math.random is not allowed') } });\n${source.replace(/^export const meta/m, 'const meta')}`;
-  const fn = new AsyncFunction('agent', 'phase', 'log', 'args', body);
-  const result = (await fn(agent, (p: string) => phases.push(p), (m: string) => logs.push(m), args)) as Record<string, unknown>;
+  const parallel = async (thunks: (() => Promise<unknown>)[]) => Promise.all(thunks.map((t) => t().catch(() => null)));
+  const fn = new AsyncFunction('agent', 'phase', 'log', 'args', 'parallel', body);
+  const result = (await fn(agent, (p: string) => phases.push(p), (m: string) => logs.push(m), args, parallel)) as Record<string, unknown>;
   return { result, calls, logs, phases, maxInFlight };
 }
 
@@ -42,6 +43,8 @@ function happy(n: number, runner: (prompt: string) => Promise<unknown> = async (
   return async (prompt, opts) => {
     if (opts.label === 'setup') return { runId: 'run_1', leases: leases(n), skipped: [] };
     if (opts.label === 'report') return { reportPath: '/p/report.md', summary: ['login@web: completed'] };
+    if (opts.agentType === 'paritest:oracle') return { verdicts: [{ assertionId: 'logged-in', verdict: 'pass', confidence: 0.9 }] };
+    if (opts.agentType === 'paritest:parity-analyst') return { realDiffs: [{ diffId: 'df_1', key: 'trial_end', note: 'Invalid Date on WebKit' }], expectedDiffs: [] };
     await new Promise((r) => setTimeout(r, 10));
     return runner(prompt);
   };
@@ -50,20 +53,36 @@ function happy(n: number, runner: (prompt: string) => Promise<unknown> = async (
 describe('workflows/run.js', () => {
   it('sets up, runs one web runner per lease, then finishes and reports', async () => {
     const { result, calls, phases } = await runWorkflow({ specs: ['examples/specs/login.yaml'], platforms: ['web:desktop-chrome', 'web:iphone-webkit', 'web:pixel-chrome'], baseUrl: 'http://localhost:8081' }, happy(3));
-    expect(phases).toEqual(['Setup', 'Execute', 'Report']);
-    expect(calls.map((c) => c.opts.agentType)).toEqual(['paritest:coordinator', 'paritest:runners:web', 'paritest:runners:web', 'paritest:runners:web', 'paritest:coordinator']);
+    expect(phases).toEqual(['Setup', 'Execute', 'Parity', 'Report']);
+    const types = calls.map((c) => c.opts.agentType);
+    expect(types[0]).toBe('paritest:coordinator');
+    expect(types.filter((t) => t === 'paritest:runners:web')).toHaveLength(3);
+    expect(types.filter((t) => t === 'paritest:oracle')).toHaveLength(3);
+    expect(types.slice(-2)).toEqual(['paritest:parity-analyst', 'paritest:coordinator']);
+    // The oracle gets ids only, never what the runner reported.
+    const oracle = calls.find((c) => c.opts.agentType === 'paritest:oracle')!;
+    expect(oracle.prompt).toMatch(/^runId=run_1 specId=login platform=web:[a-z-]+. Judge every assertion/);
+    expect(oracle.prompt).not.toMatch(/completed|stepsRecorded|blocker/);
+    expect(oracle.opts.phase).toBe('Verify');
     expect(calls[0]!.prompt).toContain('"examples/specs/login.yaml"');
     expect(calls[1]!.prompt).toBe('runId=run_1 specId=login platform=web:desktop-chrome leaseId=ls_0 baseUrl=http://localhost:8081. Execute the spec through driver_call and record everything in qa-core.');
     expect(calls.at(-1)!.prompt).toContain('["ls_0","ls_1","ls_2"]');
     expect(calls.every((c) => c.opts.schema)).toBe(true);
     expect(result).toMatchObject({ runId: 'run_1', reportPath: '/p/report.md', error: null });
-    expect((result.runners as unknown[]).length).toBe(3);
+    expect((result.runners as { verdicts: unknown[] }[]).every((r) => r.verdicts.length === 1)).toBe(true);
+    expect(result.parity).toEqual([{ specId: 'login', realDiffs: [{ diffId: 'df_1', key: 'trial_end', note: 'Invalid Date on WebKit' }], expectedDiffs: [] }]);
   });
 
-  it('never runs more than maxParallel runners at once', async () => {
+  it('never runs more than maxParallel targets (runner + oracle) at once', async () => {
     const { maxInFlight, calls } = await runWorkflow({ specs: ['a'], platforms: ['web'], baseUrl: 'http://localhost', maxParallel: 2 }, happy(7));
     expect(calls.filter((c) => c.opts.agentType === 'paritest:runners:web')).toHaveLength(7);
     expect(maxInFlight).toBe(2);
+  });
+
+  it('skips parity for a spec that ran on a single platform', async () => {
+    const { calls, phases } = await runWorkflow({ specs: ['a'], baseUrl: 'http://localhost' }, happy(1));
+    expect(calls.some((c) => c.opts.agentType === 'paritest:parity-analyst')).toBe(false);
+    expect(phases).toEqual(['Setup', 'Execute', 'Report']);
   });
 
   it('still releases and reports when a runner dies or throws', async () => {
@@ -84,7 +103,7 @@ describe('workflows/run.js', () => {
 
   it('marks a runner that returned nothing as an error', async () => {
     const { result } = await runWorkflow({ specs: ['a'], baseUrl: 'http://localhost' }, happy(1, async () => null));
-    expect(result.runners).toEqual([{ specId: 'login', platform: 'web:desktop-chrome', status: 'error', stepsRecorded: 0, blockers: ['runner agent did not return'] }]);
+    expect(result.runners).toEqual([{ specId: 'login', platform: 'web:desktop-chrome', status: 'error', stepsRecorded: 0, blockers: ['runner agent did not return'], verdicts: [{ assertionId: 'logged-in', verdict: 'pass', confidence: 0.9 }] }]);
   });
 
   it('stops before executing when setup fails, and rejects bad args', async () => {

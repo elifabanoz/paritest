@@ -17,6 +17,13 @@ function usable(value: string | undefined): value is string {
   return typeof value === 'string' && value.trim() !== '' && !/\$\{[^}]+\}/.test(value);
 }
 
+/** ${CLAUDE_PLUGIN_ROOT} as passed by .mcp.json, or the folder qa-core's bundle lives in (servers/qa-core/dist). */
+export function resolvePluginRoot(env: NodeJS.ProcessEnv, bundleDir?: string): string | undefined {
+  if (usable(env.PARITEST_PLUGIN_ROOT)) return path.resolve(env.PARITEST_PLUGIN_ROOT);
+  if (usable(env.CLAUDE_PLUGIN_ROOT)) return path.resolve(env.CLAUDE_PLUGIN_ROOT);
+  return bundleDir ? path.resolve(bundleDir, '..', '..', '..') : undefined;
+}
+
 export function resolveProjectDir(env: NodeJS.ProcessEnv, cwd: string): ResolvedProjectDir {
   if (usable(env.PARITEST_PROJECT_DIR)) return { projectDir: path.resolve(env.PARITEST_PROJECT_DIR), source: 'PARITEST_PROJECT_DIR' };
   if (usable(env.CLAUDE_PROJECT_DIR)) return { projectDir: path.resolve(env.CLAUDE_PROJECT_DIR), source: 'CLAUDE_PROJECT_DIR' };
@@ -27,6 +34,8 @@ export interface Context {
   readonly projectDir: string;
   /** <projectDir>/.paritest */
   readonly dataDir: string;
+  /** The plugin folder (${CLAUDE_PLUGIN_ROOT}); its bundled demo specs may be read. */
+  readonly pluginRoot: string | undefined;
   /** Opens (and migrates) the database on first use, so read-only tools never create files. */
   repos(): Repositories;
   db(): SqlDatabase;
@@ -38,6 +47,7 @@ export interface Context {
 
 export interface ContextOptions {
   projectDir: string;
+  pluginRoot?: string | undefined;
   now?: () => Date;
   randomHex?: (bytes: number) => string;
   log?: (message: string) => void;
@@ -65,6 +75,7 @@ export function createContext(options: ContextOptions): Context {
   return {
     projectDir: options.projectDir,
     dataDir,
+    pluginRoot: options.pluginRoot,
     db,
     repos: () => (repositories ??= createRepositories(db())),
     now: options.now ?? (() => new Date()),

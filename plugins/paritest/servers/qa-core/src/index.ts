@@ -1,6 +1,8 @@
 // qa-core MCP stdio entry point. stdout carries the MCP protocol; all logs go to stderr.
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { createContext, resolveProjectDir } from './context.js';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createContext, resolvePluginRoot, resolveProjectDir } from './context.js';
 import { isSupportedNodeVersion, nodeVersionError } from './node-version.js';
 import { createDefaultGateway, createServer, SERVER_VERSION } from './server.js';
 import { installSqliteWarningFilter } from './sqlite-warning.js';
@@ -13,7 +15,8 @@ async function main(): Promise<void> {
   installSqliteWarningFilter();
 
   const { projectDir, source } = resolveProjectDir(process.env, process.cwd());
-  const ctx = createContext({ projectDir });
+  const pluginRoot = resolvePluginRoot(process.env, path.dirname(fileURLToPath(import.meta.url)));
+  const ctx = createContext({ projectDir, pluginRoot });
   ctx.log(`v${SERVER_VERSION} starting; projectDir=${projectDir} (from ${source}); cwd=${process.cwd()}`);
 
   const gateway = createDefaultGateway(ctx);
