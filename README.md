@@ -138,12 +138,14 @@ On the first run paritest installs its pinned browser driver (`@playwright/mcp`)
 
 **Honest note on the iPhone profile:** it is WebKit with an iPhone viewport, user agent and touch input. That catches most Safari engine bugs and small-screen layout bugs, but it is not iOS. The demo shows both sides: on the real iOS simulator in CI, the trial date reads "Invalid Date" too (React Native's Hermes engine rejects the same timestamp) and the Restore button is cut off too, but the yearly price is shown, because that simulator (iPhone Air) is wider than the 400 pt breakpoint while the emulated iPhone 15 is not. Run both when it matters.
 
+**Native Android** gives the same picture as real iOS: on a Pixel 7 emulator (412 dp wide) the demo shows "Trial ends Invalid Date" and a Restore button that runs off the right edge, while the yearly price stays visible. Android reports element bounds already cut to the screen, so the Android runner reads "ends exactly at the edge while its siblings keep a margin" as clipped.
+
 Navigation is limited to the plugin's allowed hosts (default `localhost`, `127.0.0.1`; set `allowed_hosts` in the plugin options). paritest never uses real payment methods.
 
 ## Roadmap
 
 - **v0.1** ✅ web profiles in parallel, evidence-based oracle, parity diff, HTML parity report, demo app
-- **v0.2** Android through mobile-mcp (implemented; on-device verification of the demo in progress)
+- **v0.2** ✅ Android through mobile-mcp: the same spec on web profiles and an Android emulator in one parity report
 - **v0.3** ✅ LLM-free replays (Playwright, Maestro), regress mode, flake classification, triage findings, CI templates
 - **v0.4** ✅ iOS replays on a macOS CI runner (demo built for the simulator, Maestro), imported into the same parity report
 - **Next**: Appium / cloud device adapters, iOS agent runs on CI, more report formats (JUnit)
