@@ -62,6 +62,27 @@ describe('verdict_set', () => {
     setVerdict(ctx, { ...base, verdict: 'inconclusive', confidence: 0.4, evidenceIds: [chrome.purchase!] }); // judging again replaces
     expect(ctx.repos().verdicts.forRun(runId)).toEqual([expect.objectContaining({ platform: 'web:desktop-chrome', verdict: 'inconclusive', evidenceIds: [chrome.purchase] })]);
   });
+
+  it('accepts evidence an assertion step reused from an earlier step', () => {
+    // A runner reads the screen the previous step left and cites that tree instead of taking a new one.
+    const k = t('web:pixel-chrome');
+    const tree = attachEvidence(ctx, { ...k, stepId: 'open-paywall', kind: 'a11y_tree', text: '- paywall', meta: { phase: 'after' } }).id;
+    recordStep(ctx, { ...k, stepId: 'open-paywall', status: 'done', evidenceIds: [tree] });
+    const base = { ...k, assertionId: 'entitlement-active', verdict: 'fail' as const, confidence: 0.9, reasoning: 'no badge', evidenceIds: [tree] };
+    expect(() => setVerdict(ctx, base)).toThrow(/evidence_from steps/);
+    recordStep(ctx, { ...k, stepId: 'purchase', status: 'done', evidenceIds: [tree] });
+    setVerdict(ctx, base);
+    expect(ctx.repos().verdicts.forRun(runId)).toEqual([expect.objectContaining({ platform: 'web:pixel-chrome', verdict: 'fail' })]);
+    const listed = listEvidence(ctx, k, { stepIds: ['purchase'] });
+    expect(listed.evidence).toEqual([expect.objectContaining({ evidenceId: tree, stepId: 'open-paywall', alsoUsedBy: ['purchase'] })]);
+  });
+
+  it('links evidence through the observations of a read step', () => {
+    const k = t('web:pixel-chrome');
+    const tree = attachEvidence(ctx, { ...k, stepId: 'open-paywall', kind: 'a11y_tree', text: '- paywall', meta: { phase: 'after' } }).id;
+    recordObservation(ctx, { ...k, stepId: 'read-plans', key: 'monthly_price', rawValue: '$4.99 / month', evidenceId: tree });
+    expect(listEvidence(ctx, k, { stepIds: ['read-plans'] }).evidence.map((e) => e.evidenceId)).toEqual([tree]);
+  });
 });
 
 describe('parity_diff', () => {

@@ -18,6 +18,7 @@ You have not seen how the run went and you must not guess it. You see the spec, 
    - `fail`: the evidence positively shows a part of the check does not hold (e.g. a value reads `Invalid Date`, an element is absent or `clipped`).
    - `inconclusive`: the evidence is missing, the step was not reached, or it is ambiguous. **Never a guessed pass.**
 5. `verdict_set` with `verdict`, `confidence` (0–1), `evidenceIds` (only the ones you actually used; at least one from `evidence_from`), and `reasoning`: one or two factual sentences that quote what the evidence shows, e.g. `trial-end reads "Trial ends Invalid Date"; the check needs a trial end date.`
+6. If `verdict_set` returns an error, fix the call as the error says (it lists `usableEvidenceIds` when the cited evidence is not linked to the assertion's steps) and call it again. A verdict that `verdict_set` did not accept does not exist: never return it. If it still cannot be stored, leave that assertion out of your answer.
 
 ## Rules
 - Judge only this platform. Do not compare with other platforms; parity analysis is someone else's job.

@@ -36,6 +36,17 @@ Each lease is a fresh in-memory browser profile: no cookies, storage or login ca
 - RN `testID` renders as `data-testid`; `accessibilityLabel` as `aria-label`; `Pressable` with `accessibilityRole="button"` as `role="button"`.
 - RN Web has no native `Alert`; apps draw their own dialogs, which are ordinary elements.
 
-## Native platforms
+## Android (mobile-mcp, pinned 1.0.20)
 
-Android (v0.2) and iOS (v0.3) sections land with their runners: system permission dialogs, keyboards, WebViews, Expo dev builds.
+- qa-core starts mobile-mcp in legacy robot mode (`MOBILEMCP_LEGACY_ROBOT=1`), so device ids are adb serials (`emulator-5554`). The gateway pins every call to the leased device; cloud-device tools are blocked.
+- React Native `testID` becomes `resource-id` (listed as `id=`); `accessibilityLabel` becomes `content-desc` (`label=`).
+- Element bounds are reported **already cut to the screen**. A control wider than the screen shows up ending exactly at the edge (e.g. `at=63,1160 size=1017x125` on a 1080-wide screen while its siblings end at 1017). Treat "touches one side edge while its siblings keep a margin" as `clipped`.
+- `mobile_clear_app_data` is not available in legacy robot mode. For `fresh_install`, the runner terminates and relaunches the app; for a truly clean state, run `adb shell pm clear <appId>` before the run.
+- Hermes (React Native's engine) does not parse `"2026-12-06 09:00:00 UTC"`-style date strings either: `new Date(...)` gives `Invalid Date`, as on Safari/WebKit.
+
+## iOS (Maestro replays on macOS CI)
+
+- iOS runs as an LLM-free Maestro replay on a macOS runner (`ci/github/paritest-ios.yml`); bring the results in with `run_import` (`format: "maestro"`, `platform: "ios"`).
+- `testID` is the accessibility identifier (Maestro `id:`). The exporter omits `hideKeyboard` on iOS, where it is unreliable.
+- The first flow on a cold simulator can lose the XCTest driver (`DeviceUnreachableException`); the template retries a failed flow once.
+- WebKit emulation is not real iOS: layout breakpoints depend on the real device width (an iPhone Air is wider than the "iPhone 15" descriptor).

@@ -20,6 +20,26 @@ const EVIDENCE_ID = /^ev_[0-9a-f]{12}$/;
 // ---------- evidence for the oracle ----------
 
 /**
+ * The steps each piece of evidence belongs to. Evidence is captured under the step that was running,
+ * but a later step can rely on it too: a read step often uses the screen the previous step left, and
+ * cites that tree in its step record (step_record evidenceIds) or in its observations.
+ */
+export function evidenceSteps(ctx: Context, key: TargetKey): Map<string, Set<string>> {
+  const repos = ctx.repos();
+  const steps = new Map<string, Set<string>>();
+  const link = (evidenceId: string | null, stepId: string) => {
+    if (!evidenceId) return;
+    const set = steps.get(evidenceId) ?? new Set<string>();
+    set.add(stepId);
+    steps.set(evidenceId, set);
+  };
+  for (const e of repos.evidence.forTarget(key)) if (e.stepId) link(e.id, e.stepId);
+  for (const s of repos.steps.forTarget(key)) for (const id of s.evidenceIds) link(id, s.stepId);
+  for (const o of repos.observations.forTarget(key)) link(o.evidenceId, o.stepId);
+  return steps;
+}
+
+/**
  * What the oracle may see: the spec's step outcomes, observations and evidence. Runner notes are
  * deliberately left out, so the judge never reads the runner's own account of what happened.
  */
@@ -30,13 +50,16 @@ export function listEvidence(ctx: Context, key: TargetKey, opts: { stepIds?: str
   const latest = new Map<string, string>();
   for (const s of repos.steps.forTarget(key)) latest.set(s.stepId, s.status);
   const wanted = opts.stepIds?.length ? new Set(opts.stepIds) : undefined;
+  const linked = evidenceSteps(ctx, key);
 
   const evidence = repos.evidence
     .forTarget(key)
-    .filter((e) => !wanted || (e.stepId !== null && wanted.has(e.stepId)))
+    .filter((e) => !wanted || [...(linked.get(e.id) ?? [])].some((s) => wanted.has(s)))
     .map((e) => {
       const file = path.join(runDir, e.path);
+      const usedBy = [...(linked.get(e.id) ?? [])].filter((s) => s !== e.stepId);
       const item: Record<string, unknown> = { evidenceId: e.id, stepId: e.stepId, kind: e.kind, phase: e.meta.phase ?? null, path: file };
+      if (usedBy.length) item.alsoUsedBy = usedBy;
       if (opts.includeText !== false && TEXT_KINDS.has(e.kind)) {
         try {
           const text = readFileSync(file, 'utf8');
@@ -83,16 +106,18 @@ export function setVerdict(ctx: Context, input: VerdictInput): VerdictRecord {
   }
   if (input.evidenceIds.length === 0) throw new ToolError('a verdict needs evidence ids; without enough evidence the verdict is inconclusive, and even that cites what was looked at');
   const repos = ctx.repos();
+  const linked = evidenceSteps(ctx, input);
   let fromAllowedStep = false;
   for (const id of input.evidenceIds) {
     const e = repos.evidence.get(id);
     if (!e || e.runId !== input.runId || e.specId !== input.specId || e.platform !== input.platform) {
       throw new ToolError(`evidence "${id}" does not belong to ${input.specId}@${input.platform} in run ${input.runId}`);
     }
-    if (e.stepId && assertion.evidence_from.includes(e.stepId)) fromAllowedStep = true;
+    if ([...(linked.get(id) ?? [])].some((s) => assertion.evidence_from.includes(s))) fromAllowedStep = true;
   }
   if (!fromAllowedStep) {
-    throw new ToolError(`cite at least one evidence id from the assertion's evidence_from steps (${assertion.evidence_from.join(', ')})`);
+    const usable = [...linked.entries()].filter(([, s]) => [...s].some((x) => assertion.evidence_from.includes(x))).map(([id]) => id);
+    throw new ToolError(`cite at least one evidence id from the assertion's evidence_from steps (${assertion.evidence_from.join(', ')})`, { usableEvidenceIds: usable });
   }
   const record: VerdictRecord = { ...input, createdAt: ctx.now().toISOString() };
   repos.verdicts.upsert(record);
