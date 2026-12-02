@@ -92,7 +92,7 @@ export async function startDriverSession({ launcher, launch, env, label, log }: 
   transport.stderr?.on('data', (d: Buffer) => {
     stderrTail = (stderrTail + d.toString()).slice(-4000);
   });
-  const client = new Client({ name: 'paritest-qa-core', version: '0.4.0' });
+  const client = new Client({ name: 'paritest-qa-core', version: '0.4.1' });
   try {
     await client.connect(transport);
   } catch (err) {
