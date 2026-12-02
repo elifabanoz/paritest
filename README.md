@@ -136,6 +136,12 @@ Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 On the first run paritest installs its pinned browser driver (`@playwright/mcp`) into the plugin's data folder, and **downloads the browsers a profile needs** (Playwright Chromium for `web:pixel-chrome`, WebKit for `web:iphone-webkit`, ~60-150 MB each) into the shared Playwright cache. Later runs reuse them. Run `/paritest:doctor` to see what is installed and which tools the pinned drivers offer.
 
+**Permissions:** `/paritest:qa` and `/paritest:demo` allow the plugin's own tools for the agents they start, so a run does not stop at a prompt for every step. If you start paritest's workflows another way, for example headless with `claude -p` in CI, allow them in `.claude/settings.json`:
+
+```json
+{ "permissions": { "allow": ["mcp__plugin_paritest_qa-core__*", "Workflow(paritest:run)", "Workflow(paritest:regress)"] } }
+```
+
 **Honest note on the iPhone profile:** it is WebKit with an iPhone viewport, user agent and touch input. That catches most Safari engine bugs and small-screen layout bugs, but it is not iOS. The demo shows both sides: on the real iOS simulator in CI, the trial date reads "Invalid Date" too (React Native's Hermes engine rejects the same timestamp) and the Restore button is cut off too, but the yearly price is shown, because that simulator (iPhone Air) is wider than the 400 pt breakpoint while the emulated iPhone 15 is not. Run both when it matters.
 
 **Native Android** gives the same picture as real iOS: on a Pixel 7 emulator (412 dp wide) the demo shows "Trial ends Invalid Date" and a Restore button that runs off the right edge, while the yearly price stays visible. Android reports element bounds already cut to the screen, so the Android runner reads "ends exactly at the edge while its siblings keep a margin" as clipped.

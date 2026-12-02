@@ -426,7 +426,7 @@ Constraints to be aware of:
 - `Date.now()`, `Math.random()` and `new Date()` without arguments throw an error (they break resume).
 - `meta` must be a pure literal; the `meta.phases` titles match the `phase()` calls one to one.
 - The number of concurrent agents is limited to `min(16, CPU count - 2)`; the rest wait in a queue. At most 1000 agents per workflow, and at most 4096 items per `parallel()`/`pipeline()`.
-- As permission rules, `Workflow` (all) and `Workflow(<name>)` are documented. For plugin workflows, the namespaced form **works** (verified in M2): `Workflow(paritest:run)` in the `allowed-tools` field of the `/paritest:qa` skill allowed the `Workflow({ name: "paritest:run" })` call in a `claude -p` session without a permission prompt or a denial.
+- As permission rules, `Workflow` (all) and `Workflow(<name>)` are documented. For plugin workflows, the namespaced form **works** (verified in M2): `Workflow(paritest:run)` in the `allowed-tools` field of the `/paritest:qa` skill allowed the `Workflow({ name: "paritest:run" })` call in a `claude -p` session without a permission prompt or a denial. The agents a workflow starts get the starting skill's `allowed-tools` and nothing more (verified in M6: with only the coordinator's tools listed, runner, oracle, parity and triage calls were refused in a session that cannot prompt). So `/paritest:qa` and `/paritest:demo` allow `mcp__plugin_paritest_qa-core__*`.
 
 That is why values such as timestamps or ids either come in through `args` or are obtained from qa-core (through the coordinator agent).
 
