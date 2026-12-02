@@ -8,6 +8,9 @@
   "repository": "https://github.com/elifabanoz/paritest",
   "license": "PolyForm-Noncommercial-1.0.0",
   "keywords": ["qa", "testing", "mobile", "playwright", "maestro", "multi-agent"],
+  "network": {
+    "hosts": ["registry.npmjs.org", "cdn.playwright.dev", "playwright.download.prss.microsoft.com", "localhost", "127.0.0.1"]
+  },
   "userConfig": {
     "web_base_url": {
       "type": "string",
