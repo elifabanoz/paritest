@@ -25,8 +25,9 @@ const androidApp = typeof args?.appIds?.android === 'string' ? args.appIds.andro
 const base = (p) => p.split(':')[0]
 const hasWeb = platforms.some((p) => base(p) === 'web')
 const hasAndroid = platforms.some((p) => base(p) === 'android')
-// Each browser holds ~0.3-0.65 GB; cap how many run at once.
-const maxParallel = Number.isInteger(args?.maxParallel) && args.maxParallel > 0 ? args.maxParallel : 4
+// Each browser holds ~0.3-0.65 GB. args.maxParallel wins; otherwise qa-core's run_create picks 6 or 4
+// from the free memory (it can read it; this script cannot), and the choice is logged after setup.
+const maxParallelArg = Number.isInteger(args?.maxParallel) && args.maxParallel > 0 ? args.maxParallel : null
 
 if ((!specs.length && !feature) || (hasWeb && !baseUrl) || (hasAndroid && !androidApp)) {
   return { error: 'args must be { specs: [paths or ids] or feature: "what to test", platforms?: ["web", "web:iphone-webkit", "web:pixel-chrome", "android"], baseUrl: "http://localhost:8081" (for web), appIds: { android: "com.example.app" } (for android) }' }
@@ -50,6 +51,8 @@ const setupSchema = {
       },
     },
     skipped: { type: 'array', items: { type: 'string' } },
+    // run_create's choice of how many targets run at once, from the machine's free memory.
+    parallel: { type: 'object', properties: { max: { type: 'integer' }, freeMemoryGb: { type: 'number' }, reason: { type: 'string' } } },
     // Targets whose lease failed twice (e.g. a browser download timed out); the rest of the run goes on.
     unavailable: {
       type: 'array',
@@ -127,7 +130,7 @@ const setup = await agent(
     'Save the specs and create the run. Then lease: for each web target (spec x web profile) its own lease; for android, ONE lease ' +
     '(qa-core picks a free attached device) and list that same leaseId for every android target. ' +
     'If a lease fails, try it once more; if it fails again, list its targets under unavailable with the error message and go on with the others. ' +
-    'Return { runId, leases: [{ leaseId, specId, platform }], skipped: ["specId@platform", ...], unavailable: [{ specId, platform, reason }] } or { error }.',
+    'Return { runId, parallel (the parallel object run_create returned, unchanged), leases: [{ leaseId, specId, platform }], skipped: ["specId@platform", ...], unavailable: [{ specId, platform, reason }] } or { error }.',
   { agentType: A('coordinator'), label: 'setup', phase: 'Setup', schema: setupSchema },
 )
 if (!setup || setup.error || !setup.runId) {
@@ -148,6 +151,9 @@ for (const l of setup.leases) {
   if (g) g.push(l)
   else groups.push([l])
 }
+const maxParallel = maxParallelArg ?? (Number.isInteger(setup.parallel?.max) && setup.parallel.max > 0 ? setup.parallel.max : 4)
+const parallelWhy = maxParallelArg ? 'set by args.maxParallel' : setup.parallel?.reason ?? 'default: qa-core reported no memory reading'
+log(`parallel: ${maxParallel} targets at once (${parallelWhy})`)
 log(`run ${setup.runId}: ${setup.leases.length} target(s) on ${groups.length} lease(s), up to ${maxParallel} at once`)
 if (setup.skipped?.length) log(`skipped (spec does not declare the platform): ${setup.skipped.join(', ')}`)
 

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Context } from '../src/context.js';
 import { RUN_ID_PATTERN } from '../src/ids.js';
 import { ToolError } from '../src/tools/result.js';
-import { createRun } from '../src/tools/run.js';
+import { chooseParallel, createRun } from '../src/tools/run.js';
 import { testContext } from './helpers.js';
 
 let ctx: Context;
@@ -75,5 +75,13 @@ describe('run_create', () => {
   it('leaves no run folder behind when nothing is created', () => {
     expect(() => createRun(ctx, { specIds: ['web-only'], platforms: ['android'], mode: 'agentic' })).toThrow();
     expect(existsSync(path.join(ctx.dataDir, 'runs'))).toBe(false);
+  });
+
+  it('runs 6 targets at once when free memory holds six browsers (~3.2 GB), else 4, and says why', () => {
+    const GB = 1024 ** 3;
+    expect(chooseParallel(8 * GB)).toEqual({ max: 6, freeMemoryGb: 8, reason: '8 GB free memory >= 3.2 GB that 6 browsers need' });
+    expect(chooseParallel(3.2 * GB).max).toBe(6);
+    expect(chooseParallel(3.1 * GB)).toEqual({ max: 4, freeMemoryGb: 3.1, reason: 'only 3.1 GB free memory, under the 3.2 GB that 6 browsers need' });
+    expect(createRun(ctx, { specIds: ['login'], platforms: ['web'], mode: 'agentic' }, 2 * GB).parallel.max).toBe(4);
   });
 });

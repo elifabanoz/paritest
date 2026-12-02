@@ -91,6 +91,24 @@ describe('workflows/run.js', () => {
     expect(maxInFlight).toBe(2);
   });
 
+  it("takes run_create's memory-based parallelism, logs it, and lets args.maxParallel override it", async () => {
+    const base = happy(6);
+    const withParallel = (parallel: unknown): AgentImpl => async (prompt, opts) =>
+      opts.label === 'setup' ? { runId: 'run_1', leases: leases(6), skipped: [], parallel } : base(prompt, opts);
+    const six = await runWorkflow({ specs: ['a'], baseUrl: 'http://localhost' }, withParallel({ max: 6, freeMemoryGb: 9.4, reason: '9.4 GB free memory >= 3.2 GB that 6 browsers need' }));
+    expect(six.maxInFlight).toBe(6);
+    expect(six.logs).toContain('parallel: 6 targets at once (9.4 GB free memory >= 3.2 GB that 6 browsers need)');
+    expect(six.calls[0]!.prompt).toContain('parallel (the parallel object run_create returned, unchanged)');
+    const four = await runWorkflow({ specs: ['a'], baseUrl: 'http://localhost' }, withParallel({ max: 4, reason: 'only 2.1 GB free memory, under the 3.2 GB that 6 browsers need' }));
+    expect(four.maxInFlight).toBe(4);
+    expect(four.logs).toContain('parallel: 4 targets at once (only 2.1 GB free memory, under the 3.2 GB that 6 browsers need)');
+    const none = await runWorkflow({ specs: ['a'], baseUrl: 'http://localhost' }, withParallel(undefined));
+    expect(none.maxInFlight).toBe(4);
+    const arg = await runWorkflow({ specs: ['a'], baseUrl: 'http://localhost', maxParallel: 3 }, withParallel({ max: 6, reason: 'x' }));
+    expect(arg.maxInFlight).toBe(3);
+    expect(arg.logs).toContain('parallel: 3 targets at once (set by args.maxParallel)');
+  });
+
   it('skips parity for a spec that ran on a single platform', async () => {
     const { calls, phases } = await runWorkflow({ specs: ['a'], baseUrl: 'http://localhost' }, happy(1));
     expect(calls.some((c) => c.opts.agentType === 'paritest:parity-analyst')).toBe(false);

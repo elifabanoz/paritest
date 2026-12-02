@@ -1,4 +1,5 @@
 import { mkdirSync, rmSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
@@ -34,6 +35,30 @@ export interface RunCreateResult {
   runDir: string;
   targets: Pick<TargetRecord, 'specId' | 'platform' | 'status'>[];
   skipped: SkippedTarget[];
+  parallel: ParallelChoice;
+}
+
+// ---------- parallelism ----------
+
+/** Six isolated browsers together used ~3.2 GB (M2 working sets: Chrome ~646 MB, WebKit ~305 MB, Chromium ~629 MB; two of each). */
+export const PARALLEL_FULL = 6;
+export const PARALLEL_REDUCED = 4;
+export const PARALLEL_FULL_MEMORY_BYTES = 3.2 * 1024 ** 3;
+
+export interface ParallelChoice {
+  /** How many targets (runner + oracle, each with its own browser) the run workflow starts at once. */
+  max: number;
+  freeMemoryGb: number;
+  reason: string;
+}
+
+/** 6 targets at once when free memory can hold six browsers, else 4. */
+export function chooseParallel(freeBytes: number = os.freemem()): ParallelChoice {
+  const gb = (b: number) => Math.round((b / 1024 ** 3) * 10) / 10;
+  const freeMemoryGb = gb(freeBytes);
+  return freeBytes >= PARALLEL_FULL_MEMORY_BYTES
+    ? { max: PARALLEL_FULL, freeMemoryGb, reason: `${freeMemoryGb} GB free memory >= ${gb(PARALLEL_FULL_MEMORY_BYTES)} GB that ${PARALLEL_FULL} browsers need` }
+    : { max: PARALLEL_REDUCED, freeMemoryGb, reason: `only ${freeMemoryGb} GB free memory, under the ${gb(PARALLEL_FULL_MEMORY_BYTES)} GB that ${PARALLEL_FULL} browsers need` };
 }
 
 function duplicates(values: readonly string[]): string[] {
@@ -48,7 +73,7 @@ export function runDirFor(ctx: Context, runId: string): string {
  * Creates a run with one queued target per (spec x platform) the spec supports.
  * Combinations a spec does not declare are returned in `skipped`; a run with no targets is rejected.
  */
-export function createRun(ctx: Context, input: RunCreateInput): RunCreateResult {
+export function createRun(ctx: Context, input: RunCreateInput, freeMemoryBytes: number = os.freemem()): RunCreateResult {
   const dupSpecs = duplicates(input.specIds);
   const dupPlatforms = duplicates(input.platforms);
   if (dupSpecs.length || dupPlatforms.length) {
@@ -106,6 +131,7 @@ export function createRun(ctx: Context, input: RunCreateInput): RunCreateResult 
     runDir,
     targets: targets.map(({ specId, platform, status }) => ({ specId, platform, status })),
     skipped,
+    parallel: chooseParallel(freeMemoryBytes),
   };
 }
 
@@ -117,7 +143,8 @@ export function registerRunTools(server: McpServer, ctx: Context): void {
       description:
         'Create a run for saved specs on the given platforms (web, android, ios, or platform:profile such as web:iphone-webkit). ' +
         'Creates one queued target per (spec x platform) the spec declares and the run folder .paritest/runs/<runId>/. ' +
-        'Returns { runId, runDir, targets[], skipped[] }.',
+        'Returns { runId, runDir, targets[], skipped[], parallel: { max, freeMemoryGb, reason } }; parallel is how many targets ' +
+        'can run at once on this machine (6 when free memory holds six browsers, else 4).',
       inputSchema: {
         specIds: z.array(z.string().regex(SPEC_ID)).min(1).max(200).describe('Ids of saved specs'),
         platforms: z.array(z.string().regex(PLATFORM_PATTERN)).min(1).max(20).describe('Platforms, e.g. ["web", "android"]'),
