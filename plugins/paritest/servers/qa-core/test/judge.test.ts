@@ -139,6 +139,10 @@ describe('reports with verdicts and parity', () => {
     expect(html.match(/<div class="shot diff">/g)).toHaveLength(1); // only the iPhone read-plans cell
     expect(html).toContain('data:image/png;base64,');
     expect(html).toMatch(/<b>1<\/b>cross-platform difference</);
+    // Disagreements are amber, failed assertions stay red; the report carries the paritest icon.
+    expect(html).toContain('<div class="tile diff"><b>1</b>');
+    expect(html).toContain('--diff:#f5b83d');
+    expect(html).toMatch(/<link rel="icon" href="data:image\/svg\+xml,[^"]+">/);
     expect(html).toContain('pill ok">pass</span>');
 
     const md = readFileSync(renderReport(ctx, runId, 'md').path, 'utf8');

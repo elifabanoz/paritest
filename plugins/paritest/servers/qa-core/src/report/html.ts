@@ -79,6 +79,11 @@ function image(runDir: string, e: EvidenceRecord, embed: boolean): { src: string
   return { src: `data:${MIME[ext] ?? 'application/octet-stream'};base64,${bytes.toString('base64')}`, portrait };
 }
 
+/** The small paritest icon (assets/paritest-icon-tiny.svg without its metadata), inline so a report stays one file. */
+const FAVICON = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><rect width="120" height="120" rx="26" fill="#151b27"/><g fill="#2fbf8f"><rect x="16" y="16" width="40" height="40" rx="9"/><rect x="16" y="64" width="40" height="40" rx="9"/><rect x="64" y="64" width="40" height="40" rx="9"/></g><rect x="72" y="22" width="40" height="40" rx="9" fill="#f5b83d"/></svg>',
+)}`;
+
 const VERDICT_CLASS: Record<string, string> = { pass: 'ok', fail: 'bad', inconclusive: 'warn' };
 const STATUS_CLASS: Record<string, string> = { done: 'ok', completed: 'ok', skipped: 'muted', blocked: 'bad', error: 'bad', running: 'warn', queued: 'muted' };
 
@@ -127,7 +132,7 @@ export function renderHtml(ctx: Context, runId: string, options: HtmlOptions = {
   };
 
   const parts: string[] = [];
-  parts.push(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`);
+  parts.push(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="${FAVICON}">`);
   parts.push(`<title>paritest report ${esc(run.id)}</title><style>${CSS}</style></head><body><main>`);
   parts.push(`<h1>paritest parity report</h1><div class="meta"><span class="mono">${esc(run.id)}</span><span>${esc(run.createdAt)}</span><span>mode ${esc(run.mode)}</span><span>status ${esc(run.status)}</span></div>`);
   parts.push(`<div class="tiles">`);
