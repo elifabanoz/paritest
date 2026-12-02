@@ -49,4 +49,6 @@ claude plugin eval ./plugins/paritest --allow-tools Write --no-publish -j 4
 
 ## Licensing of contributions
 
-paritest is licensed under [PolyForm Noncommercial 1.0.0](LICENSE.md). By submitting a pull request you agree that your contribution is licensed under the same terms.
+paritest is licensed under [PolyForm Noncommercial 1.0.0](LICENSE.md) and is also offered under commercial licenses. To make that possible, contributors sign the [paritest Contributor License Agreement](docs/CLA.md) once, before their first pull request is merged: CLA Assistant asks for it in a comment on the pull request.
+
+In short: **you keep the copyright** in your contribution, and you give the maintainer the right to license it under any terms, the noncommercial license and commercial licenses included. Read [the full text](docs/CLA.md) before you sign.
