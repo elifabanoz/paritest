@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/paritest-icon-128.png" width="128" height="128" alt="paritest: a grid of green cells with one amber cell shifted out of line">
+</p>
+
 # paritest
 
 [![ci](https://github.com/elifabanoz/paritest/actions/workflows/ci.yml/badge.svg)](https://github.com/elifabanoz/paritest/actions/workflows/ci.yml)
