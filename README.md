@@ -34,11 +34,11 @@ Then point it at yours:
 
 ## What you get
 
-A single HTML file per run: rows are the steps of your spec, columns are the platforms, every cell is the screenshot of that step on that platform. Cells where a platform disagrees are framed in red with a one-sentence explanation. Differences you declared as expected (a desktop-only banner, "Click" vs "Tap") are listed separately with your reason, so they never drown out the real ones.
+A single HTML file per run: rows are the steps of your spec, columns are the platforms, every cell is the screenshot of that step on that platform. Cells where a platform disagrees are framed in amber with a one-sentence explanation; failed assertions stay red. Differences you declared as expected (a desktop-only banner, "Click" vs "Tap") are listed separately with your reason, so they never drown out the real ones.
 
 ![Findings: three real differences, two expected differences filtered with the spec's reasons](docs/report-findings.png)
 
-![The same step on desktop Chrome, iPhone (WebKit) and Pixel (Chromium); the two phone cells are framed in red with the reason underneath](docs/report-grid.png)
+![The same step on desktop Chrome, iPhone (WebKit) and Pixel (Chromium); the two phone cells are framed in amber with the reason underneath](docs/report-grid.png)
 
 From the bundled demo:
 
