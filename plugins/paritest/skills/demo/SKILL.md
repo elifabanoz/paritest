@@ -1,7 +1,7 @@
 ---
 name: demo
 description: See paritest catch real cross-platform bugs in two minutes, without your own app - serves the bundled demo app and runs its specs on desktop Chrome, iPhone WebKit and Pixel Chromium, then shows the HTML parity report.
-allowed-tools: Bash(node *), Workflow(paritest:run), mcp__plugin_paritest_qa-core__spec_save, mcp__plugin_paritest_qa-core__run_create, mcp__plugin_paritest_qa-core__run_status, mcp__plugin_paritest_qa-core__run_finish, mcp__plugin_paritest_qa-core__device_lease, mcp__plugin_paritest_qa-core__device_release, mcp__plugin_paritest_qa-core__report_render
+allowed-tools: Bash(node *), Workflow(paritest:run), mcp__plugin_paritest_qa-core__*
 ---
 # paritest demo
 
