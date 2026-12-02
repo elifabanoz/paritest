@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1b2433"/>
+      <stop offset="1" stop-color="#0d121b"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <!-- 3 platform columns x 3 steps: the parity report grid -->
+  <g fill="#2fbf8f">
+    <rect x="182" y="182" width="190" height="190" rx="36"/>
+    <rect x="417" y="182" width="190" height="190" rx="36"/>
+    <rect x="652" y="182" width="190" height="190" rx="36"/>
+    <rect x="182" y="417" width="190" height="190" rx="36"/>
+    <rect x="417" y="417" width="190" height="190" rx="36"/>
+    <rect x="182" y="652" width="190" height="190" rx="36"/>
+    <rect x="417" y="652" width="190" height="190" rx="36"/>
+    <rect x="652" y="652" width="190" height="190" rx="36"/>
+  </g>
+  <!-- the one cell where platforms disagree -->
+  <rect x="664" y="429" width="166" height="166" rx="28" fill="none" stroke="#ff4d5e" stroke-width="24"/>
+  <path d="M715 480 L779 544 M779 480 L715 544" stroke="#ff4d5e" stroke-width="24" stroke-linecap="round"/>
+</svg>
