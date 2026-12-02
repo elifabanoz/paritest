@@ -34,6 +34,14 @@ export function fakeDriverFactory(): { factory: DriverFactory; log: FakeDriverLo
       record('browser_take_screenshot', {});
       return { content: [{ type: 'image', data: PNG_1PX, mimeType: 'image/png' }] };
     });
+    server.registerTool('mobile_take_screenshot', { inputSchema: { device: z.string() } }, async (args) => {
+      record('mobile_take_screenshot', args);
+      return { content: [{ type: 'image', data: PNG_1PX, mimeType: 'image/png' }] };
+    });
+    server.registerTool('mobile_list_elements_on_screen', { inputSchema: { device: z.string() } }, async (args) => {
+      record('mobile_list_elements_on_screen', args);
+      return { content: [{ type: 'text', text: 'android.widget.Button "Go Premium" resource-id=upgrade-button bounds=[0,0][100,40]' }] };
+    });
     server.registerTool('mobile_tap', { inputSchema: { device: z.string(), x: z.number(), y: z.number() } }, async (args) => {
       record('mobile_tap', args);
       return { content: [{ type: 'text', text: `tapped on ${args.device}` }] };

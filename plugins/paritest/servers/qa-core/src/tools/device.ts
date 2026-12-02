@@ -138,4 +138,26 @@ export function registerDeviceTools(server: McpServer, ctx: Context, gateway: Dr
     async ({ leaseId, tool, args, specId, stepId, phase }) =>
       guarded(async () => gateway.call(leaseId, tool, args, { specId, stepId, phase })),
   );
+
+  server.registerTool(
+    'driver_capture',
+    {
+      title: 'Capture the screen: screenshot and accessibility tree in one call',
+      description:
+        "Take a screenshot and read the accessibility tree of the leased browser or device in one call (web: browser_take_screenshot + browser_snapshot; " +
+        'android: mobile_take_screenshot + mobile_list_elements_on_screen). Both are stored as evidence for the step; the result has the tree text and ' +
+        'one line "[paritest] attached as evidence: ev_… (screenshot), ev_… (a11y_tree)". The screenshot itself is not returned.',
+      inputSchema: {
+        leaseId: z.string().min(1).max(64),
+        specId: z.string().regex(SPEC_ID),
+        stepId: z.string().regex(SPEC_ID),
+        phase: z.enum(['before', 'after', 'observe']).default('after').describe('Tag for the evidence'),
+        screenshot: z.boolean().default(true),
+        tree: z.boolean().default(true),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async ({ leaseId, specId, stepId, phase, screenshot, tree }) =>
+      guarded(async () => gateway.capture(leaseId, { specId, stepId, phase }, { screenshot, tree })),
+  );
 }

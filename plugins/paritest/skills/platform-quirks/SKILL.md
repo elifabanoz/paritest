@@ -26,6 +26,7 @@ Each lease is a fresh in-memory browser profile: no cookies, storage or login ca
 | Wait for an element | `browser_evaluate` with an in-page polling promise (see the web runner) |
 | Accessibility tree | `browser_snapshot {}` (refs like `e7` also work as `target`) |
 | Screenshot | `browser_take_screenshot { scale: "css" }` (never pass `filename`) |
+| Screenshot + tree for a step | `driver_capture { leaseId, specId, stepId, phase }` (one qa-core call, both stored as evidence; `screenshot: false` for the tree only) |
 | Find a locator for a ref | `browser_generate_locator { target: "e7" }` |
 | Browser dialogs (alert/confirm) | `browser_handle_dialog { accept: true }` |
 

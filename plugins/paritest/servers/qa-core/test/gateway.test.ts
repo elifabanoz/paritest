@@ -109,6 +109,31 @@ describe('driver gateway', () => {
     ]);
   });
 
+  it('captures screenshot and tree in one call, on web and Android, without sending the image back', async () => {
+    const web = await gateway.lease({ runId, platform: 'web' });
+    const r = await gateway.capture(web.leaseId, { specId: SPEC, stepId: 'read-plans', phase: 'after' });
+    const texts = r.content!.map((c) => (c as { text: string }).text);
+    expect(r.content!.some((c) => c.type === 'image')).toBe(false);
+    expect(texts[0]).toBe('[paritest] screenshot stored as evidence (not shown to runners)');
+    expect(texts).toContainEqual(expect.stringContaining('button "Go Premium"'));
+    expect(texts.at(-1)).toMatch(/^\[paritest\] attached as evidence: ev_[0-9a-f]{12} \(screenshot\), ev_[0-9a-f]{12} \(a11y_tree\)$/);
+    expect(ctx.repos().evidence.forTarget({ runId, specId: SPEC, platform: 'web' }).map((e) => [e.kind, e.stepId, e.meta.phase, e.meta.tool])).toEqual([
+      ['screenshot', 'read-plans', 'after', 'browser_take_screenshot'],
+      ['a11y_tree', 'read-plans', 'after', 'browser_snapshot'],
+    ]);
+    // Tree only (the "before" look at a step).
+    const before = await gateway.capture(web.leaseId, { specId: SPEC, stepId: 'purchase', phase: 'before' }, { screenshot: false });
+    expect((before.content!.at(-1) as { text: string }).text).toMatch(/ev_[0-9a-f]{12} \(a11y_tree\)$/);
+
+    const phone = await gateway.lease({ runId, platform: 'android' });
+    await gateway.capture(phone.leaseId, { specId: SPEC, stepId: 'read-plans', phase: 'after' });
+    expect(log.calls.filter((c) => c.leaseId === phone.leaseId).map((c) => [c.tool, c.args.device])).toEqual([
+      ['mobile_take_screenshot', phone.deviceId],
+      ['mobile_list_elements_on_screen', phone.deviceId],
+    ]);
+    expect(ctx.repos().evidence.forTarget({ runId, specId: SPEC, platform: 'android' }).map((e) => e.kind)).toEqual(['screenshot', 'a11y_tree']);
+  });
+
   it('does not attach evidence without a spec, and validates spec and step ids', async () => {
     const l = await gateway.lease({ runId, platform: 'web' });
     const r = await gateway.call(l.leaseId, 'browser_take_screenshot', {});

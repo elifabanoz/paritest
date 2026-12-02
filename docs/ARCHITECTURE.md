@@ -249,7 +249,7 @@ runner agent ──driver_call(leaseId, tool, args)──▶ qa-core
 - `run_create(specIds, platforms, mode = agentic)` → `{ runId, runDir, targets[], skipped[] }`: opens a `queued` target for every (spec × platform) the spec supports. If the spec says bare `web`, it covers the `web:*` profiles. Unsupported combinations are returned in `skipped`; if there is no target at all or there is an unknown spec id, it returns an error. `runId` sorts by time: `run_YYYYMMDD-HHMMSS_xxxxxx`.
 - `device_list(platform?)`: adb devices and emulators, Playwright browsers, and (on macOS) the simctl list.
 - `device_lease(runId, platform, deviceId?, ttlSec)` / `device_release(leaseId)`: **mutex.** Two agents cannot drive the same emulator at the same time. Leasing also starts the driver subprocess dedicated to that lease (§5.0).
-- `driver_tools(leaseId)`, `driver_call(leaseId, tool, args, { specId, stepId })`: the driver gateway.
+- `driver_tools(leaseId)`, `driver_call(leaseId, tool, args, { specId, stepId })`: the driver gateway. `driver_capture(leaseId, specId, stepId, phase, screenshot?, tree?)` takes the screenshot and the accessibility tree (web: `browser_take_screenshot` + `browser_snapshot`; Android: `mobile_take_screenshot` + `mobile_list_elements_on_screen`) in one call and stores both as evidence, so a runner spends one model turn per capture instead of two (M6: added to cut runner tokens).
 - `run_status(runId)`, `run_finish(runId)`: finishing a run also releases its active leases and **computes its parity diffs** (deterministic, so replay runs get a parity report without an analyst; analyst annotations survive the recompute).
 
 **Recording (used by the runners)**
@@ -368,7 +368,7 @@ Frontmatter fields supported in plugin agents: `name`, `description`, `model`, `
 |---|---|---|---|---|
 | `planner` | opus | Writes specs from a feature description, a PRD, a screen or source code. Scans the `testID`s and routes in the repo. | Read, Grep, Glob, `spec_validate`, `spec_save`, `spec_list` | `{ specIds[] }` |
 | `coordinator` | haiku | Bookkeeping: opening runs, leasing and returning devices, generating reports. | qa-core: `run_*`, `device_*`, `report_render`, `replay_export` | `{ runId, leases[] }` |
-| `runners:web` | sonnet | Runs a single spec in a single browser and records every step and piece of evidence. | qa-core: `driver_tools`, `driver_call`, `spec_get`, `step_record`, `evidence_attach`, `observe` | `{ status, stepsRecorded, blockers[] }` |
+| `runners:web` | sonnet | Runs a single spec in a single browser and records every step and piece of evidence. | qa-core: `driver_tools`, `driver_call`, `driver_capture`, `spec_get`, `step_record`, `evidence_attach`, `observe` | `{ status, stepsRecorded, blockers[] }` |
 | `runners:android` | sonnet | Does the same on an emulator or device (mobile-mcp behind the gateway). | the same qa-core tools | the same |
 | `runners:ios` | sonnet | Does the same on the iOS simulator (only on macOS or in CI). | the same qa-core tools | the same |
 | `oracle` | opus | Evaluates assertions **by looking only at the evidence**. Opens screenshots with Read. | Read, `spec_get`, `evidence` reads, `verdict_set` | `{ verdicts[] }` |

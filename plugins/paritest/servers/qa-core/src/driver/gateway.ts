@@ -223,6 +223,34 @@ export class DriverGateway {
   }
 
   async call(leaseId: string, tool: string, args: Record<string, unknown>, meta: DriverCallMeta = {}): Promise<CallToolResult> {
+    const { result, evidenceIds } = await this.invoke(leaseId, tool, args, meta);
+    if (evidenceIds.length === 0) return result;
+    return { ...result, content: [...hideImages(result), { type: 'text', text: `[paritest] attached as evidence: ${evidenceIds.join(', ')}` }] };
+  }
+
+  /**
+   * Screenshot and accessibility tree of the lease's current screen in one call, both stored as
+   * evidence (driver_capture). Saves a runner one model turn per capture; the screenshot is not
+   * sent back (runners never judge visuals), the tree is.
+   */
+  async capture(leaseId: string, meta: DriverCallMeta & { specId: string; stepId: string }, what: { screenshot?: boolean; tree?: boolean } = {}): Promise<CallToolResult> {
+    const tools = captureToolsFor(this.get(leaseId).platform);
+    const parts: { kind: string; result: CallToolResult; evidenceIds: string[] }[] = [];
+    if (what.screenshot ?? true) parts.push({ kind: 'screenshot', ...(await this.invoke(leaseId, tools.screenshot.tool, tools.screenshot.args, meta)) });
+    if (what.tree ?? true) parts.push({ kind: 'a11y_tree', ...(await this.invoke(leaseId, tools.tree.tool, tools.tree.args, meta)) });
+    if (parts.length === 0) throw new ToolError('nothing to capture: screenshot and tree are both false');
+    const labelled = parts.flatMap((p) => p.evidenceIds.map((id) => `${id} (${p.kind})`));
+    const failed = parts.filter((p) => p.result.isError).map((p) => p.kind);
+    return {
+      content: [
+        ...parts.flatMap((p) => hideImages(p.result)),
+        { type: 'text', text: labelled.length ? `[paritest] attached as evidence: ${labelled.join(', ')}` : '[paritest] nothing was stored as evidence' },
+      ],
+      ...(failed.length ? { isError: true } : {}),
+    };
+  }
+
+  private async invoke(leaseId: string, tool: string, args: Record<string, unknown>, meta: DriverCallMeta): Promise<{ result: CallToolResult; evidenceIds: string[] }> {
     const l = this.get(leaseId);
     this.touch(l);
     const key = meta.specId ? { runId: l.runId, specId: meta.specId, platform: l.platform } : undefined;
@@ -275,14 +303,7 @@ export class DriverGateway {
       event: 'call', tool, args: truncateArgs(finalArgs), specId: meta.specId, stepId: meta.stepId,
       durationMs: Date.now() - started, isError: result.isError === true, evidenceIds,
     });
-
-    if (evidenceIds.length === 0) return result;
-    // Runners never judge visuals, so a stored screenshot is not sent back into their context
-    // (images are the most expensive tokens). The oracle reads it from evidence instead.
-    const content = (result.content ?? []).map((item) =>
-      item.type === 'image' ? { type: 'text' as const, text: '[paritest] screenshot stored as evidence (not shown to runners)' } : item,
-    );
-    return { ...result, content: [...content, { type: 'text', text: `[paritest] attached as evidence: ${evidenceIds.join(', ')}` }] };
+    return { result, evidenceIds };
   }
 
   private trace(l: LeaseInfo, entry: Record<string, unknown>): void {
@@ -295,4 +316,23 @@ export class DriverGateway {
       this.ctx.log(`trace write failed: ${String(err)}`);
     }
   }
+}
+
+/**
+ * Runners never judge visuals, so a stored screenshot is not sent back into their context (images
+ * are the most expensive tokens). The oracle reads it from evidence instead.
+ */
+function hideImages(result: CallToolResult): CallToolResult['content'] {
+  return (result.content ?? []).map((item) =>
+    item.type === 'image' ? { type: 'text' as const, text: '[paritest] screenshot stored as evidence (not shown to runners)' } : item,
+  );
+}
+
+/** The driver tools that take a screenshot and read the accessibility tree, per platform. */
+export function captureToolsFor(platform: string): { screenshot: { tool: string; args: Record<string, unknown> }; tree: { tool: string; args: Record<string, unknown> } } {
+  const base = platform.split(':')[0];
+  if (base === 'android' || base === 'ios') {
+    return { screenshot: { tool: 'mobile_take_screenshot', args: {} }, tree: { tool: 'mobile_list_elements_on_screen', args: {} } };
+  }
+  return { screenshot: { tool: 'browser_take_screenshot', args: { scale: 'css' } }, tree: { tool: 'browser_snapshot', args: {} } };
 }
