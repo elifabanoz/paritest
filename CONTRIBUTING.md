@@ -25,6 +25,16 @@ claude --plugin-dir ./plugins/paritest
 claude plugin validate --strict ./plugins/paritest
 ```
 
+### Plugin evals
+
+[`plugins/paritest/evals/`](plugins/paritest/evals) checks the plugin's behaviour with `claude plugin eval`: that a test request starts the `qa` skill, that specs come out in the paritest DSL and get validated, that purchase specs stay in store sandboxes, and that an `Invalid Date` on one engine is called a defect. qa-core is replaced by a mock, so no browser or device starts. Each case also runs without the plugin, so the report shows what the plugin adds. A full run costs about $2 on your own Claude credential:
+
+```sh
+claude plugin eval ./plugins/paritest --allow-tools Write --no-publish -j 4
+```
+
+`--allow-tools Write` lets the spec-writing cases save their file. Cases never get a shell: on native Windows a shell grant needs WSL2. Results go to `plugins/paritest/evals/results/`, which git ignores.
+
 ## Rules of the road
 
 - **Tests:** every new qa-core tool gets at least one test. Pure logic (parity rules, normalization) gets unit tests; anything that drives a browser goes behind `PARITEST_E2E`.

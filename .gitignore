@@ -12,3 +12,6 @@ node_modules/
 .env
 .env.*
 .DS_Store
+
+# plugin eval results
+plugins/paritest/evals/results/
