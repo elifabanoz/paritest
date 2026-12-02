@@ -126,6 +126,30 @@ describe('workflows/run.js', () => {
     expect((await runWorkflow({ specs: [] }, failing)).result.error).toMatch(/args must be/);
     expect((await runWorkflow({ specs: ['a'], baseUrl: 'x', platforms: ['android'] }, failing)).result.error).toMatch(/appIds/);
   });
+
+  it('runs the other profiles when one cannot start, and triages the one that did not', async () => {
+    const reason = 'chromium is not installed and could not be downloaded (connect ETIMEDOUT)';
+    const base = happy(2);
+    const impl: AgentImpl = async (prompt, opts) =>
+      opts.label === 'setup' ? { runId: 'run_1', leases: leases(2), skipped: [], unavailable: [{ specId: 'login', platform: 'web:pixel-chrome', reason }] } : base(prompt, opts);
+    const { result, calls, logs } = await runWorkflow({ specs: ['a'], platforms: ['web:desktop-chrome', 'web:iphone-webkit', 'web:pixel-chrome'], baseUrl: 'http://localhost' }, impl);
+    expect(calls[0]!.prompt).toContain('try it once more');
+    expect(calls.filter((c) => c.opts.agentType === 'paritest:runners:web')).toHaveLength(2);
+    expect(result.unavailable).toEqual([{ specId: 'login', platform: 'web:pixel-chrome', reason }]);
+    expect(result.reportPath).toBe('/p/report.md');
+    expect(logs.some((l) => l.includes('web:pixel-chrome') && l.includes('ETIMEDOUT'))).toBe(true);
+    const triage = calls.find((c) => c.opts.agentType === 'paritest:triage')!;
+    expect(triage.prompt).toContain('"platform":"web:pixel-chrome","status":"not started"');
+  });
+
+  it('finishes the run and reports why when no target could start', async () => {
+    const impl: AgentImpl = async (_p, opts) =>
+      opts.label === 'setup' ? { runId: 'run_1', leases: [], unavailable: [{ specId: 'login', platform: 'web', reason: 'chrome not found' }] } : { reportPath: '/p/r.html', summary: [] };
+    const { result, calls } = await runWorkflow({ specs: ['a'], baseUrl: 'http://localhost' }, impl);
+    expect(result.error).toBe('no target could be started: login@web: chrome not found');
+    expect(calls.map((c) => c.opts.label)).toEqual(['setup', 'report']);
+    expect(calls[1]!.prompt).toContain('Finish task. runId=run_1');
+  });
 });
 
 describe('workflows/run.js with Android', () => {

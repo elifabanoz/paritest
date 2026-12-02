@@ -50,6 +50,11 @@ const setupSchema = {
       },
     },
     skipped: { type: 'array', items: { type: 'string' } },
+    // Targets whose lease failed twice (e.g. a browser download timed out); the rest of the run goes on.
+    unavailable: {
+      type: 'array',
+      items: { type: 'object', required: ['specId', 'platform', 'reason'], properties: { specId: { type: 'string' }, platform: { type: 'string' }, reason: { type: 'string' } } },
+    },
     error: { type: 'string' },
   },
 }
@@ -121,12 +126,21 @@ const setup = await agent(
   `Setup task. Specs: ${JSON.stringify(specs)}. Platforms: ${JSON.stringify(platforms)}. Mode: agentic. ` +
     'Save the specs and create the run. Then lease: for each web target (spec x web profile) its own lease; for android, ONE lease ' +
     '(qa-core picks a free attached device) and list that same leaseId for every android target. ' +
-    'Return { runId, leases: [{ leaseId, specId, platform }], skipped: ["specId@platform", ...] } or { error }.',
+    'If a lease fails, try it once more; if it fails again, list its targets under unavailable with the error message and go on with the others. ' +
+    'Return { runId, leases: [{ leaseId, specId, platform }], skipped: ["specId@platform", ...], unavailable: [{ specId, platform, reason }] } or { error }.',
   { agentType: A('coordinator'), label: 'setup', phase: 'Setup', schema: setupSchema },
 )
 if (!setup || setup.error || !setup.runId) {
   return { error: setup?.error ?? 'setup agent did not return a run', runId: setup?.runId ?? null }
 }
+const unavailable = setup.unavailable ?? []
+if (!setup.leases?.length) {
+  // Nothing to run; still finish the run so it is not left open.
+  await agent(`Finish task. runId=${setup.runId}. Lease ids to release: []. Export nothing. Finish the run and render the md report and then the html report. Return { reportPath (the html report), summary } or { error }.`,
+    { agentType: A('coordinator'), label: 'report', phase: 'Setup', schema: reportSchema })
+  return { error: `no target could be started: ${unavailable.map((u) => `${u.specId}@${u.platform}: ${u.reason}`).join('; ') || 'no leases'}`, runId: setup.runId, unavailable }
+}
+if (unavailable.length) log(`unavailable (lease failed twice): ${unavailable.map((u) => `${u.specId}@${u.platform}: ${u.reason}`).join('; ')}`)
 // Targets that share a lease (one Android device) run one after another; different leases run in parallel.
 const groups = []
 for (const l of setup.leases) {
@@ -195,6 +209,9 @@ for (const r of runners) {
   if (r.status !== 'completed') bad.push({ kind: 'target', platform: r.platform, status: r.status, blockers: r.blockers ?? [] })
   if (bad.length) needsTriage.set(r.specId, [...(needsTriage.get(r.specId) ?? []), ...bad])
 }
+for (const u of unavailable) {
+  needsTriage.set(u.specId, [...(needsTriage.get(u.specId) ?? []), { kind: 'target', platform: u.platform, status: 'not started', blockers: [u.reason] }])
+}
 for (const p of parity) {
   if (p.realDiffs?.length) needsTriage.set(p.specId, [...(needsTriage.get(p.specId) ?? []), ...p.realDiffs.map((d) => ({ kind: 'diff', ...d }))])
 }
@@ -223,6 +240,7 @@ return {
   runId: setup.runId,
   reportPath: report?.reportPath ?? null,
   summary: report?.summary ?? [],
+  unavailable,
   runners,
   parity,
   triage,

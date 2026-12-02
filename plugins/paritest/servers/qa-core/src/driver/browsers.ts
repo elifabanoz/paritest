@@ -63,7 +63,13 @@ export interface EnsureBrowserOptions {
   log?: (message: string) => void;
   /** For tests. */
   run?: (command: string, args: string[]) => Promise<void>;
+  /** Waits before each retry of a failed download; downloads time out now and then (M6 acceptance run). */
+  retryDelaysMs?: number[];
+  /** For tests. */
+  sleep?: (ms: number) => Promise<void>;
 }
+
+export const BROWSER_RETRY_DELAYS_MS = [5_000, 15_000];
 
 const runProcess = (command: string, args: string[]): Promise<void> =>
   new Promise((resolve, reject) => {
@@ -86,9 +92,21 @@ export async function ensureBrowser(browser: ManagedBrowser, options: EnsureBrow
   return withFileLock(path.join(options.lockRoot, `browser-${browser}.lock`), async () => {
     if (missingBrowserFolders(browser).length === 0) return 'present';
     const started = Date.now();
+    const delays = options.retryDelaysMs ?? BROWSER_RETRY_DELAYS_MS;
+    const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     log(`downloading ${browser} for ${spec} (first use)`);
-    if (options.binPath) await run(process.execPath, [options.binPath, 'install-browser', browser]);
-    else await run(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['-y', spec, 'install-browser', browser]);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        if (options.binPath) await run(process.execPath, [options.binPath, 'install-browser', browser]);
+        else await run(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['-y', spec, 'install-browser', browser]);
+        break;
+      } catch (err) {
+        const delay = delays[attempt];
+        if (delay === undefined) throw err;
+        log(`downloading ${browser} failed (${err instanceof Error ? err.message.split('\n')[0] : String(err)}); retrying in ${delay / 1000} s`);
+        await sleep(delay);
+      }
+    }
     const still = missingBrowserFolders(browser);
     if (still.length) throw new Error(`${browser} install finished but ${still.join(', ')} is still missing`);
     log(`${browser} ready in ${Date.now() - started} ms`);
