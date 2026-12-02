@@ -1,5 +1,5 @@
 {
-  "$comment": "Pinned driver MCPs, the Playwright browser revisions they need, and the replay runners (same playwright-core as the web driver, so the same browsers). Single source of truth for qa-core and scripts/doctor.mjs; .mcp.json must match.",
+  "$comment": "Pinned driver MCPs, the Playwright browser revisions they need, and the replay runners (same playwright-core as the web driver, so the same browsers). `tools` lists every driver tool the runners, skills and qa-core use; `doctor --tools` checks the pinned drivers still have them. Single source of truth for qa-core and scripts/doctor.mjs; .mcp.json must match.",
   "web": {
     "package": "@playwright/mcp@0.0.86",
     "browsers": {
@@ -7,10 +7,37 @@
       "chromium-headless-shell": "1255",
       "webkit": "2395",
       "firefox": "1578"
-    }
+    },
+    "tools": [
+      "browser_click",
+      "browser_close",
+      "browser_console_messages",
+      "browser_evaluate",
+      "browser_generate_locator",
+      "browser_handle_dialog",
+      "browser_navigate",
+      "browser_navigate_back",
+      "browser_snapshot",
+      "browser_take_screenshot",
+      "browser_type",
+      "browser_wait_for"
+    ]
   },
   "mobile": {
-    "package": "@mobilenext/mobile-mcp@1.0.20"
+    "package": "@mobilenext/mobile-mcp@1.0.20",
+    "tools": [
+      "mobile_clear_app_data",
+      "mobile_click_on_screen_at_coordinates",
+      "mobile_get_screen_size",
+      "mobile_launch_app",
+      "mobile_list_available_devices",
+      "mobile_list_elements_on_screen",
+      "mobile_open_url",
+      "mobile_press_button",
+      "mobile_swipe_on_screen",
+      "mobile_take_screenshot",
+      "mobile_type_keys"
+    ]
   },
   "replay": {
     "web": "@playwright/test@1.66.0-alpha-2026-11-18",

@@ -134,7 +134,7 @@ Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 - Claude Code and Node.js >= 22.13
 - Google Chrome for the default web profile
 
-On the first run paritest installs its pinned browser driver (`@playwright/mcp`) into the plugin's data folder, and **downloads the browsers a profile needs** (Playwright Chromium for `web:pixel-chrome`, WebKit for `web:iphone-webkit`, ~60-150 MB each) into the shared Playwright cache. Later runs reuse them. Run `/paritest:doctor` to see what is installed.
+On the first run paritest installs its pinned browser driver (`@playwright/mcp`) into the plugin's data folder, and **downloads the browsers a profile needs** (Playwright Chromium for `web:pixel-chrome`, WebKit for `web:iphone-webkit`, ~60-150 MB each) into the shared Playwright cache. Later runs reuse them. Run `/paritest:doctor` to see what is installed and which tools the pinned drivers offer.
 
 **Honest note on the iPhone profile:** it is WebKit with an iPhone viewport, user agent and touch input. That catches most Safari engine bugs and small-screen layout bugs, but it is not iOS. The demo shows both sides: on the real iOS simulator in CI, the trial date reads "Invalid Date" too (React Native's Hermes engine rejects the same timestamp) and the Restore button is cut off too, but the yearly price is shown, because that simulator (iPhone Air) is wider than the 400 pt breakpoint while the emulated iPhone 15 is not. Run both when it matters.
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // paritest environment check. `--quiet` prints only blocking problems (used by the SessionStart hook).
-// Plain Node, no dependencies, so it runs even when qa-core cannot start.
-import { execFileSync } from 'node:child_process';
+// `--tools` also starts each pinned driver MCP, lists its tools and checks that every tool the
+// runners use is there. Plain Node, no dependencies, so it runs even when qa-core cannot start.
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +12,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const pins = JSON.parse(readFileSync(path.join(here, '..', 'drivers.json'), 'utf8'));
 const MIN_NODE = [22, 13, 0];
 const quiet = process.argv.includes('--quiet');
+const withTools = process.argv.includes('--tools');
 const env = process.env;
 const win = process.platform === 'win32';
 
@@ -35,18 +37,41 @@ function nodeCheck() {
 
 const usable = (v) => (v && v.trim() && !/\$\{/.test(v) ? v.trim() : undefined);
 
+const PINNED = /^((?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*)@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/;
+const dataDir = () => usable(env.CLAUDE_PLUGIN_DATA) ?? usable(env.PARITEST_PLUGIN_DATA);
+
+/** Where qa-core installs a pinned driver (see qa-core src/driver/install.ts). */
+function installedPackage(spec) {
+  const m = spec.match(PINNED);
+  const dir = dataDir();
+  if (!m || !dir) return undefined;
+  const [, name, version] = m;
+  const pkgDir = path.join(dir, 'drivers', `${name.replace(/^@/, '').replace('/', '__')}@${version}`, 'node_modules', ...name.split('/'));
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf8'));
+    return pkg.version === version ? { pkgDir, pkg } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The installed entry point from package.json "bin", or undefined. */
+function installedBin(spec) {
+  const found = installedPackage(spec);
+  if (!found) return undefined;
+  const { bin, name } = found.pkg;
+  const entries = typeof bin === 'string' ? [['', bin]] : Object.entries(bin ?? {});
+  const unscoped = name?.replace(/^@[^/]+\//, '');
+  const rel = entries.length === 1 ? entries[0][1] : entries.find(([k]) => k === unscoped || k === name)?.[1];
+  const abs = rel && path.resolve(found.pkgDir, rel);
+  return abs && existsSync(abs) ? abs : undefined;
+}
+
 /** @returns {Check} */
 function driverCheck() {
   const spec = pins.web.package;
-  const [, name, version] = spec.match(/^((?:@[^/@]+\/)?[^/@]+)@(.+)$/);
-  const dataDir = usable(env.CLAUDE_PLUGIN_DATA) ?? usable(env.PARITEST_PLUGIN_DATA);
-  if (!dataDir) return { name: 'Web driver', level: 'ok', detail: `${spec} (installed on first run)` };
-  const pkg = path.join(dataDir, 'drivers', `${name.replace(/^@/, '').replace('/', '__')}@${version}`, 'node_modules', ...name.split('/'), 'package.json');
-  try {
-    if (JSON.parse(readFileSync(pkg, 'utf8')).version === version) return { name: 'Web driver', level: 'ok', detail: `${spec} installed` };
-  } catch {
-    // not installed yet
-  }
+  if (!dataDir()) return { name: 'Web driver', level: 'ok', detail: `${spec} (installed on first run)` };
+  if (installedPackage(spec)) return { name: 'Web driver', level: 'ok', detail: `${spec} installed` };
   return { name: 'Web driver', level: 'warn', detail: `${spec} not installed yet; it is installed automatically on the first run` };
 }
 
@@ -170,20 +195,124 @@ function xcodeCheck() {
   }
 }
 
-const checks = [nodeCheck(), driverCheck(), chromeCheck(), ...playwrightBrowserChecks(), ...androidChecks(), maestroCheck(), xcodeCheck()];
-const fails = checks.filter((c) => c.level === 'fail');
-const warns = checks.filter((c) => c.level === 'warn');
+// ---------- driver tools ----------
 
-if (quiet) {
-  for (const p of fails) console.log(`paritest: ${p.name} ${p.detail}. Fix: ${p.fix}`);
-} else {
-  const tag = { ok: 'OK  ', warn: 'WARN', fail: 'FAIL' };
-  console.log('paritest doctor');
-  for (const c of checks) {
-    console.log(`  ${tag[c.level]} ${c.name}: ${c.detail}`);
-    if (c.fix) console.log(`       fix: ${c.fix}`);
-  }
-  console.log(fails.length ? `\n${fails.length} problem(s) found.` : warns.length ? `\nReady, with ${warns.length} warning(s) above.` : '\nAll checks passed.');
+function killTree(child) {
+  if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return;
+  if (win) spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+  else child.kill('SIGKILL');
 }
-// Exit 0 in quiet mode so a SessionStart hook never blocks the session.
-process.exit(!quiet && fails.length ? 1 : 0);
+
+/**
+ * Starts a driver MCP, asks for its tools over stdio (newline-delimited JSON-RPC, following
+ * tools/list pages) and stops it again. No SDK, because doctor has no dependencies.
+ * @param {{ command: string, args: string[], env?: Record<string, string>, shell?: boolean, timeoutMs?: number }} launch
+ * @returns {Promise<string[]>}
+ */
+export function listDriverTools({ command, args, env: extraEnv = {}, shell = false, timeoutMs = 120_000 }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { env: { ...process.env, ...extraEnv }, shell, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const tools = [];
+    let buf = '';
+    let stderr = '';
+    let done = false;
+    const send = (msg) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`);
+    const finish = (err) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      child.stdin.end();
+      killTree(child);
+      if (err) reject(new Error(`${err.message}${stderr.trim() ? `: ${stderr.trim().split(/\r?\n/).slice(-3).join(' | ')}` : ''}`));
+      else resolve(tools);
+    };
+    const timer = setTimeout(() => finish(new Error(`no tool list within ${timeoutMs / 1000} s`)), timeoutMs);
+    child.on('error', finish);
+    child.on('exit', (code) => finish(new Error(`exited with code ${code} before listing its tools`)));
+    child.stdin.on('error', () => {}); // EPIPE when the driver dies first; 'exit' reports it
+    child.stderr.on('data', (d) => (stderr = (stderr + d).slice(-4000)));
+    child.stdout.on('data', (d) => {
+      buf += d;
+      for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        let msg;
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          continue; // not a protocol line
+        }
+        if (msg.error) return finish(new Error(msg.error.message ?? 'error response'));
+        if (msg.id === 1) {
+          send({ method: 'notifications/initialized' });
+          send({ id: 2, method: 'tools/list', params: {} });
+        } else if (typeof msg.id === 'number' && msg.id >= 2) {
+          tools.push(...(msg.result?.tools ?? []).map((t) => t.name));
+          if (msg.result?.nextCursor) send({ id: msg.id + 1, method: 'tools/list', params: { cursor: msg.result.nextCursor } });
+          else return finish();
+        }
+      }
+    });
+    send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'paritest-doctor', version: '0' } } });
+  });
+}
+
+/** Installed bin with node, else npx with the exact pin (npx.cmd through a shell on Windows). */
+export function driverLaunch(spec, flags) {
+  const bin = installedBin(spec);
+  if (bin) return { command: process.execPath, args: [bin, ...flags], via: 'installed' };
+  if (!PINNED.test(spec) || flags.some((f) => !/^[\w.-]+$/.test(f))) throw new Error(`refusing to start "${spec}" through a shell`);
+  return win ? { command: ['npx.cmd', '-y', spec, ...flags].join(' '), args: [], shell: true, via: 'npx' } : { command: 'npx', args: ['-y', spec, ...flags], via: 'npx' };
+}
+
+/** Compares a driver's tools with the ones paritest relies on (drivers.json). @returns {Check} */
+export function toolsCheck(name, spec, required, found) {
+  const missing = required.filter((t) => !found.includes(t));
+  return missing.length
+    ? { name, level: 'fail', detail: `${spec} lacks ${missing.join(', ')} (${found.length} tools: ${found.join(', ')})`, fix: 'pin a driver version that has them in plugins/paritest/drivers.json, or update the runner prompts' }
+    : { name, level: 'ok', detail: `${required.length}/${required.length} used tools present; ${found.length} in all: ${found.join(', ')}` };
+}
+
+/** @returns {Promise<Check[]>} */
+async function driverToolChecks() {
+  const sdk = androidSdk();
+  const drivers = [
+    // Same capability flags as qa-core (src/driver/playwright.ts); they change the tool list.
+    { name: 'Web driver tools', pin: pins.web, flags: ['--headless', '--isolated', '--caps', 'testing'], env: {} },
+    // Same environment as qa-core (src/driver/mobile.ts).
+    { name: 'Mobile driver tools', pin: pins.mobile, flags: [], env: { MOBILEMCP_DISABLE_TELEMETRY: '1', MOBILEMCP_LEGACY_ROBOT: '1', ...(sdk ? { ANDROID_HOME: sdk } : {}) } },
+  ];
+  return Promise.all(
+    drivers.map(async ({ name, pin, flags, env: extra }) => {
+      try {
+        const launch = driverLaunch(pin.package, flags);
+        return toolsCheck(name, pin.package, pin.tools, await listDriverTools({ ...launch, env: extra }));
+      } catch (err) {
+        return { name, level: 'fail', detail: `could not list the tools of ${pin.package}: ${err instanceof Error ? err.message : String(err)}`, fix: 'check your network (the first start downloads the driver), then run doctor again' };
+      }
+    }),
+  );
+}
+
+async function main() {
+  const checks = [nodeCheck(), driverCheck(), chromeCheck(), ...playwrightBrowserChecks(), ...androidChecks(), maestroCheck(), xcodeCheck()];
+  if (withTools) checks.push(...(await driverToolChecks()));
+  const fails = checks.filter((c) => c.level === 'fail');
+  const warns = checks.filter((c) => c.level === 'warn');
+
+  if (quiet) {
+    for (const p of fails) console.log(`paritest: ${p.name} ${p.detail}. Fix: ${p.fix}`);
+  } else {
+    const tag = { ok: 'OK  ', warn: 'WARN', fail: 'FAIL' };
+    console.log('paritest doctor');
+    for (const c of checks) {
+      console.log(`  ${tag[c.level]} ${c.name}: ${c.detail}`);
+      if (c.fix) console.log(`       fix: ${c.fix}`);
+    }
+    console.log(fails.length ? `\n${fails.length} problem(s) found.` : warns.length ? `\nReady, with ${warns.length} warning(s) above.` : '\nAll checks passed.');
+  }
+  // Exit 0 in quiet mode so a SessionStart hook never blocks the session.
+  process.exit(!quiet && fails.length ? 1 : 0);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
