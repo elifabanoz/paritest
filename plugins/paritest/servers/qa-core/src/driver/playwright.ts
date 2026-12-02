@@ -6,7 +6,7 @@ import path from 'node:path';
 import { ensureBrowser, installBrowserCommand, isManagedBrowser, PINNED_WEB_DRIVER } from './browsers.js';
 import type { DriverFactory, DriverLaunch, LeaseInfo } from './gateway.js';
 import { DriverInstaller } from './install.js';
-import { webProfile } from './profiles.js';
+import { resolveWebBrowser, webProfile, type WebBrowser } from './profiles.js';
 import { assertPinned, nodeLauncher, npxCommand, npxLauncher, resolveInstalledBin, startDriverSession } from './session.js';
 
 export { assertPinned, isAlive, killTree, nodeLauncher, npxCommand, npxLauncher, type Launcher } from './session.js';
@@ -14,12 +14,12 @@ export { assertPinned, isAlive, killTree, nodeLauncher, npxCommand, npxLauncher,
 export const DEFAULT_WEB_DRIVER = PINNED_WEB_DRIVER;
 
 /** Playwright MCP flags for one lease (without the launcher part). */
-export function playwrightFlags(launch: Pick<DriverLaunch, 'platform' | 'outputDir'>): string[] {
+export function playwrightFlags(launch: Pick<DriverLaunch, 'platform' | 'outputDir'>, browser: WebBrowser = resolveWebBrowser(launch.platform).browser): string[] {
   const profile = webProfile(launch.platform);
   const flags = [
     '--isolated',
     '--headless',
-    '--browser', profile.browser,
+    '--browser', browser,
     '--output-dir', launch.outputDir,
     // Action tools would otherwise write a snapshot file after every call; runners snapshot explicitly.
     '--snapshot-mode', 'none',
@@ -45,6 +45,10 @@ export interface PlaywrightFactoryOptions {
   dataDir?: string | undefined;
   installer?: DriverInstaller;
   log?: (message: string) => void;
+  /** For tests: Chrome's path, or null for "not installed". Default: looked up like Playwright does. */
+  chromePath?: string | null;
+  /** For tests: replaces the browser download and the driver start. */
+  ensureBrowserFn?: typeof ensureBrowser;
 }
 
 export function createPlaywrightFactory(options: PlaywrightFactoryOptions = {}): DriverFactory {
@@ -56,13 +60,15 @@ export function createPlaywrightFactory(options: PlaywrightFactoryOptions = {}):
 
   return async (launch) => {
     const binPath = await resolveInstalledBin(installer, packageSpec, log);
-    const flags = playwrightFlags(launch);
+    const resolved = options.chromePath === undefined ? resolveWebBrowser(launch.platform) : resolveWebBrowser(launch.platform, options.chromePath);
+    if (resolved.fellBack) log(`lease ${launch.leaseId}: ${launch.platform} prefers Google Chrome, which is not installed; using Playwright ${resolved.browser} instead`);
+    const browser = resolved.browser;
+    const flags = playwrightFlags(launch, browser);
     const launcher = binPath ? nodeLauncher(binPath, flags) : npxLauncher(packageSpec, flags);
 
-    const browser = webProfile(launch.platform).browser;
     if (isManagedBrowser(browser)) {
       try {
-        await ensureBrowser(browser, { binPath, spec: packageSpec, lockRoot, log });
+        await (options.ensureBrowserFn ?? ensureBrowser)(browser, { binPath, spec: packageSpec, lockRoot, log });
       } catch (err) {
         throw new Error(`${browser} is not installed and could not be downloaded (${err instanceof Error ? err.message : String(err)}). Install it with: ${installBrowserCommand(browser, packageSpec)}`);
       }

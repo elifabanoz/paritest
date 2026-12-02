@@ -1,6 +1,6 @@
 ---
 name: qa
-description: Test an app with paritest - run paritest specs in isolated browsers across web profiles (desktop Chrome, iPhone WebKit, Pixel Chromium) and on Android devices or emulators, judge assertions with an independent oracle, diff the platforms and render an HTML parity report. Use when the user asks to test, QA or run paritest specs against an app (web and Android).
+description: Test an app with paritest - run paritest specs in isolated browsers across web profiles (desktop Chrome, iPhone WebKit, Pixel Chrome) and on Android devices or emulators, judge assertions with an independent oracle, diff the platforms and render an HTML parity report. Use when the user asks to test, QA or run paritest specs against an app (web and Android).
 argument-hint: "[regress] <spec files or ids> [on <base URL>] [on web, web:iphone-webkit, web:pixel-chrome, android]"
 allowed-tools: Workflow(paritest:run), Workflow(paritest:regress), Workflow(paritest:explore), mcp__plugin_paritest_qa-core__*
 ---

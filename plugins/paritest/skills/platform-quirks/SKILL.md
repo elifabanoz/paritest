@@ -1,6 +1,6 @@
 ---
 name: platform-quirks
-description: How paritest runners handle platform specifics - web profiles (desktop Chrome, iPhone WebKit emulation, Pixel Chromium emulation), common Playwright MCP calls, system dialogs, keyboards, WebViews and Expo builds. Use while executing or debugging a paritest spec on a browser or device.
+description: How paritest runners handle platform specifics - web profiles (desktop Chrome, iPhone WebKit emulation, Pixel Chrome emulation), common Playwright MCP calls, system dialogs, keyboards, WebViews and Expo builds. Use while executing or debugging a paritest spec on a browser or device.
 user-invocable: false
 ---
 # Platform quirks
@@ -11,7 +11,7 @@ user-invocable: false
 |---|---|---|---|
 | `web` = `web:desktop-chrome` | installed Google Chrome | 1280 wide | Mouse pointer, no touch events |
 | `web:iphone-webkit` | Playwright WebKit, `iPhone 15` descriptor | 393 wide, DPR 3 | iPhone Safari user agent. **Not real iOS Safari.** Touch events and `pointer: coarse` are on, but `navigator.maxTouchPoints` is `0` |
-| `web:pixel-chrome` | Playwright Chromium, `Pixel 7` descriptor | 412 wide | Android Chrome user agent, touch events, coarse pointer |
+| `web:pixel-chrome` | Installed Chrome (Playwright Chromium if Chrome is missing), `Pixel 7` descriptor | 412 wide | Android Chrome user agent, touch events, coarse pointer |
 
 Each lease is a fresh in-memory browser profile: no cookies, storage or login carry over between targets or runs.
 

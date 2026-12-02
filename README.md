@@ -10,7 +10,7 @@
 
 paritest is a multi-agent QA plugin for [Claude Code](https://claude.com/claude-code). You describe a flow once, at the level of intent ("tap *Go Premium*, read the plan prices"). Runner agents execute it on every platform in parallel and record every step with screenshots and accessibility trees. A separate oracle agent, which never sees the runners' narrative, judges your assertions from that evidence alone. A parity analyst compares the platforms and separates real defects from differences you declared as expected.
 
-> **Web profiles work with zero setup:** desktop Chrome, iPhone (WebKit engine + iPhone viewport) and Pixel (Chromium + Pixel viewport). Native Android runs on an emulator or USB device, and iOS replays run on a macOS CI runner (see [Platforms](#platforms)).
+> **Web profiles work with zero setup:** desktop Chrome, iPhone (WebKit engine + iPhone viewport) and Pixel (Chrome + Pixel viewport). Native Android runs on an emulator or USB device, and iOS replays run on a macOS CI runner (see [Platforms](#platforms)).
 
 ![A paritest parity report: three real differences on the phone profiles, two expected differences filtered, and the iPhone screenshot with a missing price, an Invalid Date and a clipped button](docs/report.gif)
 
@@ -38,11 +38,11 @@ A single HTML file per run: rows are the steps of your spec, columns are the pla
 
 ![Findings: three real differences, two expected differences filtered with the spec's reasons](docs/report-findings.png)
 
-![The same step on desktop Chrome, iPhone (WebKit) and Pixel (Chromium); the two phone cells are framed in amber with the reason underneath](docs/report-grid.png)
+![The same step on desktop Chrome, iPhone (WebKit) and Pixel (Chrome); the two phone cells are framed in amber with the reason underneath](docs/report-grid.png)
 
 From the bundled demo:
 
-| Found | Desktop Chrome | iPhone (WebKit) | Pixel (Chromium) |
+| Found | Desktop Chrome | iPhone (WebKit) | Pixel (Chrome) |
 |---|---|---|---|
 | Yearly price | `$39.99 / year` | **missing** | `$39.99 / year` |
 | Trial end | `Trial ends Dec 6, 2026` | **`Trial ends Invalid Date`** | `Trial ends Dec 6, 2026` |
@@ -138,7 +138,7 @@ Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 - Claude Code and Node.js >= 22.13
 - Google Chrome for the default web profile
 
-On the first run paritest installs its pinned browser driver (`@playwright/mcp`) into the plugin's data folder, and **downloads the browsers a profile needs** (Playwright Chromium for `web:pixel-chrome`, WebKit for `web:iphone-webkit`, ~60-150 MB each) into the shared Playwright cache. Later runs reuse them. Run `/paritest:doctor` to see what is installed and which tools the pinned drivers offer.
+On the first run paritest installs its pinned browser driver (`@playwright/mcp`) into the plugin's data folder, and **downloads the browsers a profile needs** into the shared Playwright cache: WebKit for `web:iphone-webkit` (~60 MB). `web:desktop-chrome` and `web:pixel-chrome` run on your installed Google Chrome; without Chrome, the Pixel profile falls back to Playwright Chromium (~170 MB download, no headless shell) and the desktop profile cannot run. Later runs reuse the downloads. Run `/paritest:doctor` to see what is installed and which tools the pinned drivers offer.
 
 **Permissions:** `/paritest:qa` and `/paritest:demo` allow the plugin's own tools for the agents they start, so a run does not stop at a prompt for every step. If you start paritest's workflows another way, for example headless with `claude -p` in CI, allow them in `.claude/settings.json`:
 

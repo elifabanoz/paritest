@@ -48,7 +48,7 @@ function run(env: Record<string, string>, args: string[] = []) {
 }
 
 describe('doctor', () => {
-  it('finds the driver where qa-core installs it and reports missing browsers with the pinned command', () => {
+  it('finds the driver where qa-core installs it and reports missing browsers with the pinned command', async () => {
     const t = tempDir();
     cleanups.push(t.cleanup);
     const dataDir = path.join(t.dir, 'data');
@@ -66,8 +66,19 @@ describe('doctor', () => {
     const { out } = run({ CLAUDE_PLUGIN_DATA: dataDir, PLAYWRIGHT_BROWSERS_PATH: browsers });
     expect(out).toContain(`OK   Web driver: ${pins.web.package} installed`);
     expect(out).toMatch(/OK {3}Playwright webkit: r\d+ \(web:iphone-webkit\)/);
-    expect(out).toContain(`WARN Playwright chromium: missing ${requiredFolders('chromium').join(', ')}`);
-    expect(out).toContain(`fix: ${installBrowserCommand('chromium')}`);
+
+    // Chromium matters only without Chrome (the Pixel profile prefers installed Chrome).
+    const d = (await import(pathToFileURL(doctor).href)) as {
+      playwrightBrowserChecks(root: string, chrome: string | undefined): { name: string; level: string; detail: string; fix?: string }[];
+      chromeCheck(chrome: string | undefined): { level: string; detail: string };
+    };
+    const noChrome = d.playwrightBrowserChecks(browsers, undefined).find((c) => c.name === 'Playwright chromium')!;
+    expect(noChrome).toMatchObject({ level: 'warn', fix: installBrowserCommand('chromium') });
+    expect(noChrome.detail).toBe(`missing ${requiredFolders('chromium').join(', ')}; needed for web:pixel-chrome because Google Chrome is not installed, downloaded automatically on its first run`);
+    const withChrome = d.playwrightBrowserChecks(browsers, 'C:\\Chrome\\chrome.exe').find((c) => c.name === 'Playwright chromium')!;
+    expect(withChrome).toEqual({ name: 'Playwright chromium', level: 'ok', detail: 'not needed: web:pixel-chrome runs on Google Chrome' });
+    expect(d.chromeCheck('C:\\Chrome\\chrome.exe')).toMatchObject({ level: 'ok', detail: 'C:\\Chrome\\chrome.exe (used by web:desktop-chrome and web:pixel-chrome)' });
+    expect(d.chromeCheck(undefined).detail).toContain('web:pixel-chrome falls back to Playwright Chromium');
   });
 
   it('is silent in quiet mode unless something blocks', () => {

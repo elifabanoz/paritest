@@ -11,7 +11,7 @@ Run the environment check with the driver tool listing and show its output to th
 node "${CLAUDE_PLUGIN_ROOT}/scripts/doctor.mjs" --tools
 ```
 
-It checks Node.js, the pinned web driver, Google Chrome, the Playwright browsers (Chromium, WebKit) at the revisions the pinned driver needs, the Android SDK, adb and attached devices (or the emulators that could be started), Maestro, and Xcode on macOS (elsewhere iOS runs on CI).
+It checks Node.js, the pinned web driver, Google Chrome (where Playwright looks for it, and which profiles use it), the Playwright browsers at the revisions the pinned driver needs (WebKit; Chromium only when Chrome is missing, because the Pixel profile then falls back to it), the Android SDK, adb and attached devices (or the emulators that could be started), Maestro, and Xcode on macOS (elsewhere iOS runs on CI).
 
 With `--tools` it also starts each pinned driver MCP (`@playwright/mcp`, `@mobilenext/mobile-mcp`), lists its tools and checks that every tool the runners use (the `tools` lists in `drivers.json`) is there. A missing tool is a `FAIL`: the runners would break with that driver version. The first start of a driver that is not installed yet goes through `npx` and needs the network.
 

@@ -15,9 +15,13 @@ export const PINNED_MOBILE_DRIVER: string = pins.mobile.package;
 export const PINNED_REPLAY_WEB: string = pins.replay.web;
 const REVISIONS: Record<string, string> = pins.web.browsers;
 
-/** Folders a browser needs: headless Chromium runs the separate headless shell build. */
+/**
+ * Folders a browser needs. Playwright MCP's `--browser chromium` runs full Chromium even headless
+ * (verified: with only the headless shell it fails with "chrome-for-testing is not installed"), and
+ * replays use `channel: 'chromium'`, so the separate headless shell is never needed.
+ */
 const REQUIRED: Record<ManagedBrowser, string[]> = {
-  chromium: ['chromium', 'chromium-headless-shell'],
+  chromium: ['chromium'],
   webkit: ['webkit'],
   firefox: ['firefox'],
 };
@@ -51,8 +55,13 @@ export function missingBrowserFolders(browser: ManagedBrowser, root: string | un
   return requiredFolders(browser).filter((f) => !existsSync(path.join(root, f, 'INSTALLATION_COMPLETE')));
 }
 
+/** `install-browser` arguments; Chromium without the headless shell (~290 MB less, ~28 s on the M6 line). */
+export function installBrowserArgs(browser: ManagedBrowser): string[] {
+  return browser === 'chromium' ? ['install-browser', browser, '--no-shell'] : ['install-browser', browser];
+}
+
 export function installBrowserCommand(browser: ManagedBrowser, spec: string = PINNED_WEB_DRIVER): string {
-  return `npx -y ${spec} install-browser ${browser}`;
+  return `npx -y ${spec} ${installBrowserArgs(browser).join(' ')}`;
 }
 
 export interface EnsureBrowserOptions {
@@ -97,8 +106,8 @@ export async function ensureBrowser(browser: ManagedBrowser, options: EnsureBrow
     log(`downloading ${browser} for ${spec} (first use)`);
     for (let attempt = 0; ; attempt++) {
       try {
-        if (options.binPath) await run(process.execPath, [options.binPath, 'install-browser', browser]);
-        else await run(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['-y', spec, 'install-browser', browser]);
+        if (options.binPath) await run(process.execPath, [options.binPath, ...installBrowserArgs(browser)]);
+        else await run(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['-y', spec, ...installBrowserArgs(browser)]);
         break;
       } catch (err) {
         const delay = delays[attempt];

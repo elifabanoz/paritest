@@ -8,7 +8,7 @@ import type { Context } from '../context.js';
 import { ensureBrowser, isManagedBrowser, PINNED_REPLAY_WEB } from '../driver/browsers.js';
 import { androidSdkRoot } from '../driver/android.js';
 import type { DriverInstaller } from '../driver/install.js';
-import { webProfile } from '../driver/profiles.js';
+import { resolveWebBrowser } from '../driver/profiles.js';
 import { basePlatform } from '../spec/platform.js';
 import { ToolError } from '../tools/result.js';
 import { runDirFor } from '../tools/run.js';
@@ -50,6 +50,10 @@ export interface ReplayDeps {
   /** Where the Maestro CLI lives; default ~/.maestro/bin. */
   maestroBin?: string;
   lockRoot?: string;
+  /** For tests: Chrome's path, or null for "not installed". Default: looked up like Playwright does. */
+  chromePath?: string | null;
+  /** For tests: replaces the browser download. */
+  ensureBrowserFn?: typeof ensureBrowser;
 }
 
 export interface ReplayInput {
@@ -81,8 +85,9 @@ async function webAttempt(ctx: Context, deps: ReplayDeps, input: ReplayInput, sp
   }
   if (!deps.installer) throw new ToolError('replays need the plugin data folder to install @playwright/test');
   const runner = await deps.installer.ensure(PINNED_REPLAY_WEB);
-  const browser = webProfile(input.platform).browser;
-  if (isManagedBrowser(browser)) await ensureBrowser(browser, { lockRoot: deps.lockRoot ?? path.join(os.tmpdir(), 'paritest-locks'), ...(deps.log ? { log: deps.log } : {}) });
+  const resolved = deps.chromePath === undefined ? resolveWebBrowser(input.platform) : resolveWebBrowser(input.platform, deps.chromePath);
+  if (resolved.fellBack) deps.log?.(`${input.platform} prefers Google Chrome, which is not installed; replaying on Playwright ${resolved.browser}`);
+  if (isManagedBrowser(resolved.browser)) await (deps.ensureBrowserFn ?? ensureBrowser)(resolved.browser, { lockRoot: deps.lockRoot ?? path.join(os.tmpdir(), 'paritest-locks'), ...(deps.log ? { log: deps.log } : {}) });
 
   const out = path.join(runDirFor(ctx, input.runId), 'replay-results', `${input.platform.replace(/[:]/g, '_')}-${attempt}`);
   mkdirSync(out, { recursive: true });
@@ -94,6 +99,7 @@ async function webAttempt(ctx: Context, deps: ReplayDeps, input: ReplayInput, sp
     PARITEST_REPORT: report,
     PARITEST_OUTPUT_DIR: path.join(out, 'output'),
     PARITEST_RUN_ID: input.runId,
+    ...(resolved.fellBack ? { PARITEST_NO_CHROME: '1' } : {}),
     ...(input.baseUrl ? { PARITEST_BASE_URL: input.baseUrl } : {}),
   };
   const exec = deps.exec ?? defaultExec;

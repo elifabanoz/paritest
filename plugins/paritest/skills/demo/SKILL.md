@@ -1,6 +1,6 @@
 ---
 name: demo
-description: See paritest catch real cross-platform bugs in two minutes, without your own app - serves the bundled demo app and runs its specs on desktop Chrome, iPhone WebKit and Pixel Chromium, then shows the HTML parity report.
+description: See paritest catch real cross-platform bugs in two minutes, without your own app - serves the bundled demo app and runs its specs on desktop Chrome, iPhone WebKit and Pixel (Chrome), then shows the HTML parity report.
 allowed-tools: Bash(node *), Workflow(paritest:run), mcp__plugin_paritest_qa-core__*
 ---
 # paritest demo
@@ -18,6 +18,6 @@ The plugin ships a small demo app (login, home, paywall) with three deliberate c
    - baseUrl: `http://localhost:<port>`
 
    If the Workflow tool is not available, follow the fallback in the `qa` skill (`${CLAUDE_PLUGIN_ROOT}/skills/qa/SKILL.md`, section 2b) with the same inputs.
-   On the very first run paritest installs its browser driver and downloads WebKit and Chromium; mention that this one-time step can take a minute or two.
+   On the very first run paritest installs its browser driver and downloads WebKit (and Chromium only if Google Chrome is not installed); mention that this one-time step can take a minute.
 3. **Stop the demo app** (stop the background Bash task).
 4. **Show the result:** the HTML report path first (suggest opening it in a browser), then the real differences the parity analyst found, how many expected differences were filtered and why, and the failed assertions per profile. Report what the run found; do not add differences it did not find.

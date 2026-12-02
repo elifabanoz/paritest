@@ -50,7 +50,10 @@ describe('replay_export', () => {
     const web = exportReplay(ctx, { runId, specId: SPEC, platform: 'web:iphone-webkit' });
     expect(web.replay).toBe(path.join(ctx.dataDir, 'replay', 'web', `${SPEC}.spec.ts`));
     expect(readFileSync(web.replay, 'utf8')).toContain('process.env.PARITEST_BASE_URL ?? "http://localhost:8099"');
-    expect(readFileSync(path.join(ctx.dataDir, 'replay', 'web', 'playwright.config.ts'), 'utf8')).toContain(`{ name: "web:iphone-webkit", use: { ...devices["iPhone 15"] } }`);
+    const config = readFileSync(path.join(ctx.dataDir, 'replay', 'web', 'playwright.config.ts'), 'utf8');
+    expect(config).toContain(`{ name: "web:iphone-webkit", use: { ...devices["iPhone 15"] } }`);
+    // Pixel replays on installed Chrome, or on full Chromium (no headless shell) when replay_run finds no Chrome.
+    expect(config).toContain(`{ name: "web:pixel-chrome", use: { ...devices["Pixel 7"], channel: process.env.PARITEST_NO_CHROME ? 'chromium' : 'chrome' } }`);
     expect(existsSync(path.join(ctx.dataDir, 'runs', runId, 'replay', 'web', `${SPEC}.spec.ts`))).toBe(true);
     const android = exportReplay(ctx, { runId, specId: SPEC, platform: 'android', appId: 'com.paritest.demo' });
     expect(readFileSync(android.replay, 'utf8')).toContain('appId: com.paritest.demo');
@@ -113,6 +116,26 @@ describe('replay_run', () => {
     expect(ctx.repos().runs.target({ runId, specId: SPEC, platform: 'web:iphone-webkit' })!.status).toBe('completed');
     const score = flakeScore(ctx, SPEC, 'web:iphone-webkit');
     expect(score).toMatchObject({ runs: 1, flaky: 1, flakyRate: 1, flakySteps: ['purchase'] });
+  });
+
+  it('replays the Pixel profile on Chrome, or on downloaded Chromium when Chrome is missing', async () => {
+    setupWebReplay();
+    const pixelRun = createRun(ctx, { specIds: [SPEC], platforms: ['web:pixel-chrome'], mode: 'replay' }).runId;
+    for (const chromePath of ['C:\\Chrome\\chrome.exe', null]) {
+      const downloads: string[] = [];
+      let env: Record<string, string> = {};
+      const exec: Exec = async (_c, _a, options) => {
+        env = options.env;
+        pwReport(options.env.PARITEST_REPORT!, 'web:pixel-chrome', 3);
+        return { code: 0, stdout: '', stderr: '' };
+      };
+      await runReplay(ctx, { runId: pixelRun, platform: 'web:pixel-chrome' }, {
+        installer: fakeInstaller(path.join(dir, 'drv')), exec, lockRoot: dir, chromePath,
+        ensureBrowserFn: (async (b: string) => { downloads.push(b); return 'present'; }) as never,
+      });
+      expect(downloads).toEqual(chromePath ? [] : ['chromium']);
+      expect(env.PARITEST_NO_CHROME).toBe(chromePath ? undefined : '1');
+    }
   });
 
   it('reports a consistent failure as a failure, and needs an export first', async () => {

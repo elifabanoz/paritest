@@ -142,7 +142,9 @@ describe('withFileLock', () => {
 
 describe('browsers', () => {
   it('maps pinned revisions to Playwright folder names', () => {
-    expect(requiredFolders('chromium')).toEqual([`chromium-${pins.web.browsers.chromium}`, `chromium_headless_shell-${pins.web.browsers['chromium-headless-shell']}`]);
+    // Full Chromium only: Playwright MCP runs it headless, so the separate headless shell is never needed.
+    expect(requiredFolders('chromium')).toEqual([`chromium-${pins.web.browsers.chromium}`]);
+    expect(installBrowserCommand('chromium')).toBe(`npx -y ${pins.web.package} install-browser chromium --no-shell`);
     expect(requiredFolders('webkit')).toEqual([`webkit-${pins.web.browsers.webkit}`]);
   });
 

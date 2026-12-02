@@ -83,44 +83,53 @@ function browsersRoot() {
   return path.join(env.XDG_CACHE_HOME ?? path.join(os.homedir(), '.cache'), 'ms-playwright');
 }
 
+/**
+ * Where Playwright looks for Google Chrome (playwright-core _createChromiumChannel "chrome"), so
+ * "found" means `--browser chrome` will start. qa-core src/driver/chrome.ts does the same lookup.
+ */
+export function chromeCandidates(e = env, platform = process.platform) {
+  const suffix = { linux: '/opt/google/chrome/chrome', darwin: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', win32: '\\Google\\Chrome\\Application\\chrome.exe' }[platform];
+  if (!suffix) return [];
+  if (platform !== 'win32') return [suffix];
+  const get = (n) => Object.entries(e).find(([k]) => k.toUpperCase() === n)?.[1];
+  const home = get('HOMEDRIVE');
+  return [get('LOCALAPPDATA'), get('PROGRAMFILES'), get('PROGRAMFILES(X86)'), home && `${home}\\Program Files`, home && `${home}\\Program Files (x86)`]
+    .filter(Boolean)
+    .map((prefix) => path.win32.join(prefix, suffix));
+}
+
+export const findChrome = (e = env, platform = process.platform) => chromeCandidates(e, platform).find((c) => existsSync(c));
+
+// web:pixel-chrome runs on installed Chrome; Playwright Chromium (full build, no headless shell) only without it.
 const PROFILE_BROWSERS = [
-  { browser: 'chromium', folders: ['chromium', 'chromium-headless-shell'], profile: 'web:pixel-chrome' },
+  { browser: 'chromium', folders: ['chromium'], profile: 'web:pixel-chrome', onlyWithoutChrome: true },
   { browser: 'webkit', folders: ['webkit'], profile: 'web:iphone-webkit' },
 ];
+const installCommand = (browser) => `npx -y ${pins.web.package} install-browser ${browser}${browser === 'chromium' ? ' --no-shell' : ''}`;
 
 /** @returns {Check[]} */
-function playwrightBrowserChecks() {
-  const root = browsersRoot();
-  return PROFILE_BROWSERS.map(({ browser, folders, profile }) => {
+export function playwrightBrowserChecks(root, chrome) {
+  return PROFILE_BROWSERS.map(({ browser, folders, profile, onlyWithoutChrome }) => {
     const name = `Playwright ${browser}`;
+    if (onlyWithoutChrome && chrome) return { name, level: 'ok', detail: `not needed: ${profile} runs on Google Chrome` };
     if (!root) return { name, level: 'ok', detail: 'PLAYWRIGHT_BROWSERS_PATH=0; not checked' };
+    const why = onlyWithoutChrome ? `needed for ${profile} because Google Chrome is not installed` : `needed for ${profile}`;
     const missing = folders
       .map((f) => `${f.replace(/-/g, '_')}-${pins.web.browsers[f]}`)
       .filter((dir) => !existsSync(path.join(root, dir, 'INSTALLATION_COMPLETE')));
     if (missing.length === 0) return { name, level: 'ok', detail: `r${pins.web.browsers[browser]} (${profile})` };
-    return {
-      name,
-      level: 'warn',
-      detail: `missing ${missing.join(', ')}; needed for ${profile}, downloaded automatically on its first run`,
-      fix: `npx -y ${pins.web.package} install-browser ${browser}`,
-    };
+    return { name, level: 'warn', detail: `missing ${missing.join(', ')}; ${why}, downloaded automatically on its first run`, fix: installCommand(browser) };
   });
 }
 
 /** @returns {Check} */
-function chromeCheck() {
-  const candidates = win
-    ? [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter(Boolean).map((d) => path.join(d, 'Google', 'Chrome', 'Application', 'chrome.exe'))
-    : process.platform === 'darwin'
-      ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', path.join(os.homedir(), 'Applications/Google Chrome.app/Contents/MacOS/Google Chrome')]
-      : ['/opt/google/chrome/chrome', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable'];
-  const found = candidates.find((c) => existsSync(c));
-  return found
-    ? { name: 'Google Chrome', level: 'ok', detail: `${found} (web, web:desktop-chrome)` }
+export function chromeCheck(chrome) {
+  return chrome
+    ? { name: 'Google Chrome', level: 'ok', detail: `${chrome} (used by web:desktop-chrome and web:pixel-chrome)` }
     : {
         name: 'Google Chrome',
         level: 'fail',
-        detail: 'not found; the default web profile (web:desktop-chrome) runs on the installed Chrome',
+        detail: 'not found where Playwright looks for it; web:desktop-chrome needs it (web:pixel-chrome falls back to Playwright Chromium)',
         fix: `install Google Chrome (https://www.google.com/chrome/), or: npx -y ${pins.web.package} install-browser chrome`,
       };
 }
@@ -295,7 +304,8 @@ async function driverToolChecks() {
 }
 
 async function main() {
-  const checks = [nodeCheck(), driverCheck(), chromeCheck(), ...playwrightBrowserChecks(), ...androidChecks(), maestroCheck(), xcodeCheck()];
+  const chrome = findChrome();
+  const checks = [nodeCheck(), driverCheck(), chromeCheck(chrome), ...playwrightBrowserChecks(browsersRoot(), chrome), ...androidChecks(), maestroCheck(), xcodeCheck()];
   if (withTools) checks.push(...(await driverToolChecks()));
   const fails = checks.filter((c) => c.level === 'fail');
   const warns = checks.filter((c) => c.level === 'warn');

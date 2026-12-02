@@ -29,7 +29,10 @@ export function playwrightConfig(): string {
   const projects = [
     `    { name: 'web', use: { channel: 'chrome', viewport: { width: 1280, height: 800 } } },`,
     ...Object.entries(WEB_PROFILES).map(([name, p]) => {
-      const use = p.device ? `{ ...devices[${JSON.stringify(p.device)}]${p.browser === 'chrome' ? ", channel: 'chrome'" : ''} }` : `{ channel: 'chrome', viewport: { width: 1280, height: 800 } }`;
+      // A Chrome profile with a Chromium fallback: replay_run sets PARITEST_NO_CHROME when Chrome is
+      // missing; 'chromium' runs full Chromium headless, so no headless shell is needed.
+      const channel = p.browser !== 'chrome' ? '' : p.fallback ? ", channel: process.env.PARITEST_NO_CHROME ? 'chromium' : 'chrome'" : ", channel: 'chrome'";
+      const use = p.device ? `{ ...devices[${JSON.stringify(p.device)}]${channel} }` : `{ channel: 'chrome', viewport: { width: 1280, height: 800 } }`;
       return `    { name: ${JSON.stringify(name)}, use: ${use} },`;
     }),
   ];

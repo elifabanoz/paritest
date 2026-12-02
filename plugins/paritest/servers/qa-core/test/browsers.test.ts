@@ -38,7 +38,7 @@ describe('ensureBrowser', () => {
     const r = await ensureBrowser('chromium', { binPath: 'cli.js', lockRoot: t.dir, run, sleep: async (ms) => void slept.push(ms), retryDelaysMs: [5, 15], log: (m) => logs.push(m) });
     expect(r).toBe('installed');
     expect(calls).toHaveLength(3);
-    expect(calls[0]).toEqual(['cli.js', 'install-browser', 'chromium']);
+    expect(calls[0]).toEqual(['cli.js', 'install-browser', 'chromium', '--no-shell']);
     expect(slept).toEqual([5, 15]);
     expect(logs.filter((l) => l.includes('ETIMEDOUT') && l.includes('retrying'))).toHaveLength(2);
   });
