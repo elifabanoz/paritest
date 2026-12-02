@@ -1,7 +1,7 @@
 {
   "name": "paritest",
   "displayName": "Paritest",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Multi-agent QA across web, Android and iOS with cross-platform parity diffing",
   "author": { "name": "Ayşenur Elif Abanoz", "url": "https://elifabanoz.com" },
   "homepage": "https://github.com/elifabanoz/paritest",

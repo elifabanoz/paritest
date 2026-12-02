@@ -18,7 +18,7 @@ import { registerRunStatusTools, registerRunTools } from './tools/run.js';
 import { registerSpecTools } from './tools/spec.js';
 
 export const SERVER_NAME = 'qa-core';
-export const SERVER_VERSION = '0.4.1';
+export const SERVER_VERSION = '0.4.2';
 
 const usable = (v: string | undefined) => (v && v.trim() && !/\$\{/.test(v) ? v.trim() : undefined);
 
