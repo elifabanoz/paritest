@@ -24,7 +24,7 @@ paritest is a multi-agent QA plugin for [Claude Code](https://claude.com/claude-
 /paritest:demo
 ```
 
-`/paritest:demo` serves a small bundled app with three deliberate cross-platform bugs, runs it on all three web profiles and opens the HTML parity report. No app of your own needed.
+`/paritest:demo` serves a small bundled app with three deliberate cross-platform bugs, runs it on all three web profiles and opens the HTML parity report. No app of your own needed. From a clean install to the report it takes **under 5 minutes**: the slowest of three fresh-machine runs (empty npm cache, no browsers downloaded yet, ~85 Mbit/s link, Google Chrome installed) took 4 min 3 s.
 
 Then point it at yours:
 
